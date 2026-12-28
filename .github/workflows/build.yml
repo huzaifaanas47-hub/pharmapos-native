@@ -1,0 +1,105 @@
+name: Build Native Android APK & Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Android platform runner
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.pharmapos --project-name pharmapos_native .
+          fi
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application android:usesCleartextTraffic="true"|' "$MANIFEST"
+          fi
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Rename APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk PharmaPOS-Android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaPOS-Android-APK
+          path: PharmaPOS-Android.apk
+
+  windows:
+    name: Build Windows EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Windows platform runner
+        shell: pwsh
+        run: |
+          if (-not (Test-Path windows)) {
+            flutter create --platforms=windows --org com.pharmapos --project-name pharmapos_native .
+          }
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: Build Windows release EXE
+        run: flutter build windows --release
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PharmaPOS-Windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaPOS-Windows-EXE
+          path: PharmaPOS-Windows-x64.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-latest
+          name: PharmaPOS Native v1.0.0 (Android APK + Windows EXE)
+          body: |
+            Native offline-first PharmaPOS apps built with Flutter + local SQLite and automatic cloud sync.
+            - **Android:** Download `PharmaPOS-Android.apk`
+            - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
+          files: |
+            dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk
+            dist/PharmaPOS-Windows-EXE/PharmaPOS-Windows-x64.zip
