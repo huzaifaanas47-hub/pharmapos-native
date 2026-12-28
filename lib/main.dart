@@ -4,7 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'db/local_db.dart';
 import 'services/sync_service.dart';
 
-const _bg = Color(0xFF090E1A);
+const _bg = Color(0xFF070B14);
 const _surface = Color(0xFF0F1628);
 const _card = Color(0xFF131C31);
 const _field = Color(0xFF17223A);
@@ -107,7 +107,11 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _urlCtrl = TextEditingController(text: SyncService.instance.serverUrl);
+  final _urlCtrl = TextEditingController(
+    text: SyncService.instance.serverUrl.isNotEmpty
+        ? SyncService.instance.serverUrl
+        : '',
+  );
   final _userCtrl = TextEditingController(text: SyncService.instance.username);
   final _passCtrl = TextEditingController();
   bool _busy = false;
@@ -134,115 +138,139 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: _surface,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: _border),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0.7, -0.8),
+            radius: 1.4,
+            colors: [Color(0xFF131B35), _bg],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Container(
+                padding: const EdgeInsets.all(26),
+                decoration: BoxDecoration(
+                  color: _surface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: _border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.45),
+                      blurRadius: 40,
+                      offset: const Offset(0, 18),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            gradient: const LinearGradient(colors: [_accent, _indigo]),
+                          ),
+                          child: const Center(
+                            child: Text('P', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+                              Text('v1.1 • Offline SQLite • Multi-Pharmacy Sync', style: TextStyle(fontSize: 11.5, color: Colors.white60)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 22),
+                    if (_error != null) ...[
                       Container(
-                        width: 46,
-                        height: 46,
+                        padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          gradient: const LinearGradient(colors: [_accent, _indigo]),
+                          color: _bad.withOpacity(0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _bad.withOpacity(0.4)),
                         ),
-                        child: const Center(
-                          child: Text('P', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
-                        ),
+                        child: Text(_error!, style: const TextStyle(color: _bad, fontSize: 13)),
                       ),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('PharmaPOS Native', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                            Text('100% Offline SQLite • Auto Cloud Sync', style: TextStyle(fontSize: 12, color: Colors.white60)),
-                          ],
-                        ),
-                      ),
+                      const SizedBox(height: 14),
                     ],
-                  ),
-                  const SizedBox(height: 20),
-                  if (_error != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: _bad.withOpacity(0.14),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _bad.withOpacity(0.4)),
+                    TextField(
+                      controller: _urlCtrl,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'Server URL',
+                        hintText: 'https://yoursite.com/pa1/index.php',
+                        helperText: 'Auto-tries /index.php if omitted',
+                        prefixIcon: Icon(Icons.cloud_outlined),
                       ),
-                      child: Text(_error!, style: const TextStyle(color: _bad, fontSize: 13)),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _userCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Username or Email',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _passCtrl,
+                      obscureText: _hidePass,
+                      onSubmitted: (_) => _signIn(),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          icon: Icon(_hidePass ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                          onPressed: () => setState(() => _hidePass = !_hidePass),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: _busy ? null : _signIn,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _accent,
+                        foregroundColor: const Color(0xFF041320),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: Text(_busy ? 'Connecting…' : 'Sign In & Sync', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     ),
                     const SizedBox(height: 14),
-                  ],
-                  TextField(
-                    controller: _urlCtrl,
-                    keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'Server URL',
-                      hintText: 'https://yoursite.com/index.php',
-                      prefixIcon: Icon(Icons.cloud_outlined),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _userCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Username or Email',
-                      prefixIcon: Icon(Icons.person_outline),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _passCtrl,
-                    obscureText: _hidePass,
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outline),
-                      suffixIcon: IconButton(
-                        icon: Icon(_hidePass ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-                        onPressed: () => setState(() => _hidePass = !_hidePass),
+                    const Divider(color: _border),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : () => SyncService.instance.startOfflineDemo(),
+                      icon: const Icon(Icons.offline_bolt_outlined, color: _ok),
+                      label: const Text('Try Offline Demo Mode (SQLite)', style: TextStyle(color: _ok)),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: _ok.withOpacity(0.45)),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: _busy ? null : _signIn,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _accent,
-                      foregroundColor: const Color(0xFF041320),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Each pharmacy logs into its own isolated database automatically.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11.5, color: Colors.white54),
                     ),
-                    child: Text(_busy ? 'Connecting…' : 'Sign In & Sync', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  ),
-                  const SizedBox(height: 12),
-                  const Divider(color: _border),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : () => SyncService.instance.startOfflineDemo(),
-                    icon: const Icon(Icons.offline_bolt_outlined, color: _ok),
-                    label: const Text('Try Offline Demo Mode (SQLite)', style: TextStyle(color: _ok)),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: _ok.withOpacity(0.45)),
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -293,8 +321,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 900;
-    final titles = ['POS Counter', 'Sync Queue', 'Catalog', 'Cold-Chain', 'Settings'];
+    final wide = MediaQuery.of(context).size.width >= 920;
     final pages = [
       PosScreen(onChanged: _refresh),
       SyncQueueScreen(onSync: _manualSync, onChanged: _refresh),
@@ -306,13 +333,51 @@ class _HomeShellState extends State<HomeShell> {
     final statusColor = sync.isSyncing ? _accent : (sync.isOnline && !sync.offlineDemo ? _ok : _warn);
     final statusText = sync.isSyncing
         ? 'Syncing…'
-        : (sync.offlineDemo ? 'Offline Demo' : (sync.isOnline ? 'Online' : 'Offline'));
+        : (sync.offlineDemo ? 'Demo' : (sync.isOnline ? 'Online' : 'Offline'));
+    final planBadge = sync.planBadgeText;
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: _surface,
         surfaceTintColor: Colors.transparent,
-        title: Text(titles[_tab], style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(9),
+                gradient: const LinearGradient(colors: [_accent, _indigo]),
+              ),
+              child: Center(
+                child: Text(
+                  sync.storeName.isNotEmpty ? sync.storeName[0].toUpperCase() : 'P',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                sync.storeName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+              ),
+            ),
+            if (wide && planBadge.isNotEmpty) ...[
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _indigo.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: _indigo.withOpacity(0.45)),
+                ),
+                child: Text(planBadge, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFC4B5FD))),
+              ),
+            ],
+          ],
+        ),
         actions: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -330,7 +395,7 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           if (_pending > 0)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -338,14 +403,14 @@ class _HomeShellState extends State<HomeShell> {
                 color: _warn.withOpacity(0.15),
                 borderRadius: BorderRadius.circular(99),
               ),
-              child: Text('$_pending pending', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _warn)),
+              child: Text('$_pending', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _warn)),
             ),
           IconButton(
             tooltip: 'Sync Now',
             onPressed: sync.isSyncing ? null : _manualSync,
             icon: const Icon(Icons.sync),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
         ],
       ),
       body: Row(
@@ -356,12 +421,16 @@ class _HomeShellState extends State<HomeShell> {
               selectedIndex: _tab,
               onDestinationSelected: (i) => setState(() => _tab = i),
               labelType: NavigationRailLabelType.all,
-              destinations: const [
-                NavigationRailDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: Text('POS')),
-                NavigationRailDestination(icon: Icon(Icons.sync_alt_outlined), selectedIcon: Icon(Icons.sync_alt), label: Text('Sync')),
-                NavigationRailDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: Text('Catalog')),
-                NavigationRailDestination(icon: Icon(Icons.thermostat_outlined), selectedIcon: Icon(Icons.thermostat), label: Text('Cold')),
-                NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
+              destinations: [
+                const NavigationRailDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: Text('POS')),
+                NavigationRailDestination(
+                  icon: Badge(isLabelVisible: _pending > 0, label: Text('$_pending'), child: const Icon(Icons.sync_alt_outlined)),
+                  selectedIcon: const Icon(Icons.sync_alt),
+                  label: const Text('Sync'),
+                ),
+                const NavigationRailDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: Text('Catalog')),
+                const NavigationRailDestination(icon: Icon(Icons.thermostat_outlined), selectedIcon: Icon(Icons.thermostat), label: Text('Cold')),
+                const NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
               ],
             ),
           Expanded(child: pages[_tab]),
@@ -373,12 +442,15 @@ class _HomeShellState extends State<HomeShell> {
               backgroundColor: _surface,
               selectedIndex: _tab,
               onDestinationSelected: (i) => setState(() => _tab = i),
-              destinations: const [
-                NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), label: 'POS'),
-                NavigationDestination(icon: Icon(Icons.sync_alt_outlined), label: 'Sync'),
-                NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Catalog'),
-                NavigationDestination(icon: Icon(Icons.thermostat_outlined), label: 'Cold'),
-                NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
+              destinations: [
+                const NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), label: 'POS'),
+                NavigationDestination(
+                  icon: Badge(isLabelVisible: _pending > 0, label: Text('$_pending'), child: const Icon(Icons.sync_alt_outlined)),
+                  label: 'Sync',
+                ),
+                const NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Catalog'),
+                const NavigationDestination(icon: Icon(Icons.thermostat_outlined), label: 'Cold'),
+                const NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
               ],
             ),
     );
@@ -402,6 +474,13 @@ class _CartLine {
       : (unit == 'strip' ? 'Strip of $ups' : 'Box of ${ups * spb}');
 }
 
+class _HeldBill {
+  final String label;
+  final List<_CartLine> lines;
+  final double total;
+  _HeldBill({required this.label, required this.lines, required this.total});
+}
+
 class PosScreen extends StatefulWidget {
   final Future<void> Function() onChanged;
   const PosScreen({super.key, required this.onChanged});
@@ -416,6 +495,8 @@ class _PosScreenState extends State<PosScreen> {
   final _money = NumberFormat('#,##0.00');
   List<Map<String, dynamic>> _meds = [];
   final List<_CartLine> _cart = [];
+  final List<_HeldBill> _held = [];
+  String _stockFilter = 'ALL'; // ALL | IN | LOW | OUT
   String _discType = 'rs';
   String _payment = 'CASH';
   bool _showCartMobile = false;
@@ -431,6 +512,17 @@ class _PosScreenState extends State<PosScreen> {
     if (mounted) setState(() => _meds = rows);
   }
 
+  List<Map<String, dynamic>> get _filteredMeds {
+    return _meds.where((m) {
+      final stock = (m['stock'] as int?) ?? 0;
+      final reorder = (m['reorder_level'] as int?) ?? 0;
+      if (_stockFilter == 'IN') return stock > 0;
+      if (_stockFilter == 'LOW') return stock > 0 && reorder > 0 && stock <= reorder;
+      if (_stockFilter == 'OUT') return stock <= 0;
+      return true;
+    }).toList();
+  }
+
   double get _subtotal => _cart.fold(0.0, (s, c) => s + c.lineTotal);
   double get _discount {
     final v = double.tryParse(_discCtrl.text) ?? 0.0;
@@ -441,6 +533,31 @@ class _PosScreenState extends State<PosScreen> {
   double get _total => (_subtotal - _discount).clamp(0, double.infinity);
   double get _paid => double.tryParse(_paidCtrl.text) ?? 0.0;
   double get _change => (_paid - _total) > 0 ? (_paid - _total) : 0.0;
+
+  void _holdBill() {
+    if (_cart.isEmpty) return;
+    final t = DateFormat('hh:mm a').format(DateTime.now());
+    setState(() {
+      _held.add(_HeldBill(
+        label: '$t • Rs. ${_money.format(_total)}',
+        lines: _cart.map((c) => _CartLine(med: c.med, unit: c.unit, qty: c.qty)).toList(),
+        total: _total,
+      ));
+      _cart.clear();
+      _discCtrl.clear();
+      _paidCtrl.clear();
+      _showCartMobile = false;
+    });
+    _toast('Bill held. Tap Resume anytime.');
+  }
+
+  void _resumeBill(int idx) {
+    final h = _held.removeAt(idx);
+    if (_cart.isNotEmpty) _holdBill();
+    setState(() {
+      _cart.addAll(h.lines);
+    });
+  }
 
   void _quickAdd(Map<String, dynamic> m) {
     final stock = (m['stock'] as int?) ?? 0;
@@ -592,9 +709,9 @@ class _PosScreenState extends State<PosScreen> {
     if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
       final res = await SyncService.instance.syncAll();
       await widget.onChanged();
-      _toast('Sale saved offline & ${res.message}');
+      _toast('Saved offline & ${res.message}');
     } else {
-      _toast('Sale saved offline to SQLite! Will auto-sync when online.');
+      _toast('Sale saved offline in SQLite! Will auto-sync when online.');
     }
   }
 
@@ -605,39 +722,71 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 900;
+    final wide = MediaQuery.of(context).size.width >= 920;
+    final meds = _filteredMeds;
+
     final catalogPane = Column(
       children: [
         Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
           child: TextField(
             controller: _searchCtrl,
             onChanged: (_) => _load(),
             decoration: const InputDecoration(
-              hintText: 'Search medicine, generic name, rack or barcode…',
+              hintText: 'Search medicine, generic, rack or barcode…',
               prefixIcon: Icon(Icons.search),
             ),
           ),
         ),
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final f in const [('ALL', 'All'), ('IN', 'In Stock'), ('LOW', 'Low Stock'), ('OUT', 'Out')])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(f.$2, style: const TextStyle(fontSize: 12)),
+                    selected: _stockFilter == f.$1,
+                    onSelected: (_) => setState(() => _stockFilter = f.$1),
+                  ),
+                ),
+              for (var i = 0; i < _held.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ActionChip(
+                    backgroundColor: const Color(0xFF4C1D95),
+                    avatar: const Icon(Icons.pause_circle_outline, size: 16, color: Colors.white),
+                    label: Text('Resume ${_held[i].label}', style: const TextStyle(fontSize: 11.5, color: Colors.white)),
+                    onPressed: () => _resumeBill(i),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
         Expanded(
-          child: _meds.isEmpty
-              ? const Center(child: Text('No items cached yet. Sign in & sync or load Demo Catalog in Settings.', textAlign: TextAlign.center))
+          child: meds.isEmpty
+              ? const Center(child: Text('No matching items. Try another filter or sync catalog.', textAlign: TextAlign.center))
               : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 80),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 84),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 210,
+                    maxCrossAxisExtent: 215,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 0.92,
+                    childAspectRatio: 0.88,
                   ),
-                  itemCount: _meds.length,
+                  itemCount: meds.length,
                   itemBuilder: (_, i) {
-                    final m = _meds[i];
+                    final m = meds[i];
                     final stock = (m['stock'] as int?) ?? 0;
                     final reorder = (m['reorder_level'] as int?) ?? 0;
                     final ups = (m['units_per_strip'] as int?) ?? 1;
                     final spb = (m['strips_per_box'] as int?) ?? 1;
                     final mrp = (m['mrp'] as num?)?.toDouble() ?? 0.0;
+                    final rack = (m['rack'] ?? '').toString();
                     final unitPrice = (ups * spb) > 0 ? mrp / (ups * spb) : 0.0;
                     final pillColor = stock <= 0 ? _bad : (reorder > 0 && stock <= reorder ? _warn : _ok);
                     final pillText = stock <= 0 ? 'OUT' : (reorder > 0 && stock <= reorder ? 'LOW • $stock' : '$stock');
@@ -656,12 +805,22 @@ class _PosScreenState extends State<PosScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              height: 60,
+                              height: 62,
                               width: double.infinity,
                               decoration: BoxDecoration(color: _field, borderRadius: BorderRadius.circular(12)),
                               child: Stack(
                                 children: [
                                   const Center(child: Icon(Icons.medication_outlined, color: _accent, size: 28)),
+                                  if (rack.isNotEmpty)
+                                    Positioned(
+                                      top: 6,
+                                      left: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                        decoration: BoxDecoration(color: _warn.withOpacity(0.16), borderRadius: BorderRadius.circular(6)),
+                                        child: Text(rack, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _warn)),
+                                      ),
+                                    ),
                                   Positioned(
                                     top: 6,
                                     right: 6,
@@ -685,7 +844,7 @@ class _PosScreenState extends State<PosScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text('Rs. ${unitPrice.toStringAsFixed(2)}/${m['base_unit']}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _accent)),
+                                      Text('Rs. ${unitPrice.toStringAsFixed(2)}/${m['base_unit']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: _accent)),
                                       Text('Rs. ${mrp.toStringAsFixed(0)}/box', style: const TextStyle(fontSize: 10, color: Colors.white54)),
                                     ],
                                   ),
@@ -693,8 +852,8 @@ class _PosScreenState extends State<PosScreen> {
                                 InkWell(
                                   onTap: () => _quickAdd(m),
                                   child: Container(
-                                    width: 32,
-                                    height: 32,
+                                    width: 34,
+                                    height: 34,
                                     decoration: BoxDecoration(
                                       borderRadius: BorderRadius.circular(10),
                                       gradient: const LinearGradient(colors: [_accent, _indigo]),
@@ -746,7 +905,7 @@ class _PosScreenState extends State<PosScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.shopping_bag_outlined, size: 44, color: Colors.white24),
+                        Icon(Icons.shopping_bag_outlined, size: 46, color: Colors.white24),
                         SizedBox(height: 8),
                         Text('Your cart is empty', style: TextStyle(color: Colors.white60)),
                       ],
@@ -757,16 +916,39 @@ class _PosScreenState extends State<PosScreen> {
                     separatorBuilder: (_, __) => const Divider(height: 1, color: _border),
                     itemBuilder: (_, i) {
                       final c = _cart[i];
-                      return ListTile(
-                        title: Text('${c.med['name']} ${c.med['strength']}'.trim(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                        subtitle: Text('${c.qty} × ${c.unitLabel}', style: const TextStyle(fontSize: 12, color: Colors.white60)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Rs. ${_money.format(c.lineTotal)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 16, color: _bad),
-                              onPressed: () => setState(() => _cart.removeAt(i)),
+                            Row(
+                              children: [
+                                Expanded(child: Text('${c.med['name']} ${c.med['strength']}'.trim(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold))),
+                                Text('Rs. ${_money.format(c.lineTotal)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: _ok)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Text(c.unitLabel, style: const TextStyle(fontSize: 11.5, color: Colors.white60)),
+                                const Spacer(),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() => c.qty > 1 ? c.qty-- : _cart.removeAt(i)),
+                                  icon: const Icon(Icons.remove_circle_outline, size: 19, color: _accent),
+                                ),
+                                Text('${c.qty}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() => c.qty++),
+                                  icon: const Icon(Icons.add_circle_outline, size: 19, color: _accent),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => setState(() => _cart.removeAt(i)),
+                                  icon: const Icon(Icons.close, size: 17, color: _bad),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -870,14 +1052,26 @@ class _PosScreenState extends State<PosScreen> {
                   children: [
                     IconButton.outlined(
                       onPressed: _cart.isEmpty ? null : () => setState(() => _cart.clear()),
+                      tooltip: 'Clear cart',
                       icon: const Icon(Icons.delete_outline),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                    FilledButton.tonal(
+                      onPressed: _cart.isEmpty ? null : _holdBill,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF7E22CE),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Text('Hold', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: _cart.isEmpty ? null : _checkout,
                         icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Complete Sale', style: TextStyle(fontWeight: FontWeight.bold)),
+                        label: const Text('Checkout', style: TextStyle(fontWeight: FontWeight.bold)),
                         style: FilledButton.styleFrom(
                           backgroundColor: _accent,
                           foregroundColor: const Color(0xFF041320),
@@ -899,7 +1093,7 @@ class _PosScreenState extends State<PosScreen> {
       return Row(
         children: [
           Expanded(child: catalogPane),
-          SizedBox(width: 390, child: cartPane),
+          SizedBox(width: 395, child: cartPane),
         ],
       );
     }
@@ -959,21 +1153,37 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final pending = _rows.where((r) => r['status'] == 'PENDING').length;
+    final synced = _rows.where((r) => r['status'] == 'SYNCED').length;
+    final errors = _rows.where((r) => r['status'] == 'ERROR').length;
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
           child: Row(
             children: [
-              const Expanded(child: Text('Offline Sales & Sync Queue', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+              _statBox('Pending', '$pending', _warn),
+              const SizedBox(width: 8),
+              _statBox('Synced', '$synced', _ok),
+              const SizedBox(width: 8),
+              _statBox('Errors', '$errors', _bad),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              const Expanded(child: Text('Offline Sales & Sync Queue', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
               TextButton.icon(
                 onPressed: () async {
                   await LocalDb.instance.retryErrors();
                   await widget.onSync();
                   await _load();
                 },
-                icon: const Icon(Icons.replay),
-                label: const Text('Retry Errors'),
+                icon: const Icon(Icons.replay, size: 18),
+                label: const Text('Retry'),
               ),
               const SizedBox(width: 6),
               FilledButton.icon(
@@ -981,7 +1191,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
                   await widget.onSync();
                   await _load();
                 },
-                icon: const Icon(Icons.sync),
+                icon: const Icon(Icons.sync, size: 18),
                 label: const Text('Sync Now'),
               ),
             ],
@@ -1021,6 +1231,20 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
       ],
     );
   }
+
+  Widget _statBox(String label, String value, Color color) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(14), border: Border.all(color: _border)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 11, color: Colors.white60)),
+              Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+            ],
+          ),
+        ),
+      );
 }
 
 /* ---------------- CATALOG ---------------- */
@@ -1204,9 +1428,13 @@ class SettingsScreen extends StatelessWidget {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const Icon(Icons.person_outline), title: const Text('Signed in as'), subtitle: Text(s.username)),
+              ListTile(leading: const Icon(Icons.storefront_outlined, color: _accent), title: const Text('Pharmacy'), subtitle: Text(s.storeName)),
+              if (s.planBadgeText.isNotEmpty)
+                ListTile(leading: const Icon(Icons.verified_outlined, color: _ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
+              ListTile(leading: const Icon(Icons.person_outline), title: const Text('Signed in as'), subtitle: Text('${s.fullName.isNotEmpty ? s.fullName : s.username} (${s.username})')),
               ListTile(leading: const Icon(Icons.cloud_outlined), title: const Text('Server URL'), subtitle: Text(s.offlineDemo ? 'Offline Demo Mode (no server)' : s.serverUrl)),
               ListTile(leading: const Icon(Icons.schedule), title: const Text('Last Sync'), subtitle: Text(s.lastSyncAt ?? 'Never')),
+              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v1.1.0')),
             ],
           ),
         ),
