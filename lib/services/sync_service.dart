@@ -33,6 +33,11 @@ class SyncService {
   String? lastSyncAt;
   String serverUrl = '';
   String username = '';
+  String fullName = '';
+  String storeName = 'PharmaPOS';
+  String plan = '';
+  String planStatus = '';
+  String trialEndsAt = '';
   bool offlineDemo = false;
   String _cookie = '';
   String _csrf = '';
@@ -50,6 +55,11 @@ class SyncService {
     final prefs = await SharedPreferences.getInstance();
     serverUrl = prefs.getString('server_url') ?? '';
     username = prefs.getString('username') ?? '';
+    fullName = prefs.getString('full_name') ?? '';
+    storeName = prefs.getString('store_name') ?? 'PharmaPOS';
+    plan = prefs.getString('plan') ?? '';
+    planStatus = prefs.getString('plan_status') ?? '';
+    trialEndsAt = prefs.getString('trial_ends_at') ?? '';
     offlineDemo = prefs.getBool('offline_demo') ?? false;
     _cookie = prefs.getString('session_cookie') ?? '';
     _csrf = prefs.getString('csrf_token') ?? '';
@@ -78,6 +88,21 @@ class SyncService {
   }
 
   bool get isLoggedIn => offlineDemo || (_cookie.isNotEmpty && serverUrl.isNotEmpty);
+
+  String get planBadgeText {
+    if (offlineDemo) return 'Offline Demo';
+    if (plan.isEmpty) return '';
+    if (plan.toUpperCase() == 'LIFETIME') return '∞ Lifetime';
+    if (trialEndsAt.isNotEmpty) {
+      final dt = DateTime.tryParse(trialEndsAt.replaceFirst(' ', 'T'));
+      if (dt != null) {
+        final days = dt.difference(DateTime.now()).inDays + 1;
+        if (days <= 0) return 'Expired';
+        return planStatus == 'TRIAL' ? 'Trial • ${days}d' : '$plan • ${days}d';
+      }
+    }
+    return plan;
+  }
 
   static bool _hasNet(List<ConnectivityResult> r) =>
       r.any((e) => e != ConnectivityResult.none);
@@ -110,11 +135,18 @@ class SyncService {
 
   Future<void> startOfflineDemo() async {
     offlineDemo = true;
-    username = 'Demo Pharmacist (Offline)';
+    username = 'demo';
+    fullName = 'Demo Pharmacist';
+    storeName = 'Demo Pharmacy';
+    plan = 'DEMO';
+    planStatus = 'TRIAL';
+    trialEndsAt = '';
     await LocalDb.instance.seedDemoCatalog();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('offline_demo', true);
     await prefs.setString('username', username);
+    await prefs.setString('full_name', fullName);
+    await prefs.setString('store_name', storeName);
     _notify();
   }
 
@@ -123,13 +155,24 @@ class SyncService {
     required String user,
     required String password,
   }) async {
-    final base = _cleanBase(baseUrl);
+    var base = _cleanBase(baseUrl);
     if (base.isEmpty || (!base.startsWith('http://') && !base.startsWith('https://'))) {
-      return 'Enter your full server URL (e.g. https://yoursite.com/index.php).';
+      return 'Enter your full server URL (e.g. https://yoursite.com/pa1/index.php).';
     }
     try {
-      // 1. Fetch login page for session cookie + CSRF token
-      final getRes = await http.get(Uri.parse('$base/login')).timeout(const Duration(seconds: 15));
+      // 1. Fetch login page for session cookie + CSRF token (auto-fallback to /index.php on 404)
+      var getRes = await http.get(Uri.parse('$base/login')).timeout(const Duration(seconds: 15));
+      if (getRes.statusCode == 404 && !base.endsWith('/index.php')) {
+        final withIndex = '$base/index.php';
+        final retryRes = await http.get(Uri.parse('$withIndex/login')).timeout(const Duration(seconds: 15));
+        if (retryRes.statusCode == 200) {
+          base = withIndex;
+          getRes = retryRes;
+        }
+      }
+      if (getRes.statusCode != 200) {
+        return 'Cannot reach login page (HTTP ${getRes.statusCode}). Check Server URL.';
+      }
       _captureCookie(getRes);
       final csrfMatch = RegExp(r'name="_csrf"\s+value="([^"]+)"').firstMatch(getRes.body);
       final formCsrf = csrfMatch?.group(1) ?? '';
@@ -154,26 +197,45 @@ class SyncService {
         return 'Login failed (HTTP ${postRes.statusCode}). Check server URL.';
       }
 
-      // 3. Verify via /api/session
+      // 3. Verify via /api/session (also loads pharmacy name + plan)
       final sessRes = await http
           .get(Uri.parse('$base/api/session'), headers: _headers())
           .timeout(const Duration(seconds: 15));
+      if (sessRes.statusCode == 403) {
+        try {
+          final b = jsonDecode(sessRes.body) as Map<String, dynamic>;
+          return (b['error'] ?? 'Subscription expired or suspended.').toString();
+        } catch (_) {
+          return 'Subscription expired or suspended. Contact Super Admin.';
+        }
+      }
       if (sessRes.statusCode != 200) {
         return 'Invalid username or password.';
       }
       final sess = jsonDecode(sessRes.body) as Map<String, dynamic>;
       if (sess['ok'] != true) {
-        return 'Invalid username or password.';
+        return (sess['error'] ?? 'Invalid username or password.').toString();
       }
 
       _csrf = (sess['csrf'] ?? '').toString();
       serverUrl = base;
       username = (sess['username'] ?? user).toString();
+      fullName = (sess['full_name'] ?? username).toString();
+      final sn = (sess['store_name'] ?? '').toString().trim();
+      storeName = sn.isNotEmpty ? sn : 'PharmaPOS';
+      plan = (sess['plan'] ?? '').toString();
+      planStatus = (sess['status'] ?? '').toString();
+      trialEndsAt = (sess['trial_ends_at'] ?? '').toString();
       offlineDemo = false;
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('server_url', serverUrl);
       await prefs.setString('username', username);
+      await prefs.setString('full_name', fullName);
+      await prefs.setString('store_name', storeName);
+      await prefs.setString('plan', plan);
+      await prefs.setString('plan_status', planStatus);
+      await prefs.setString('trial_ends_at', trialEndsAt);
       await prefs.setBool('offline_demo', false);
       await prefs.setString('session_cookie', _cookie);
       await prefs.setString('csrf_token', _csrf);
@@ -191,6 +253,10 @@ class SyncService {
     _csrf = '';
     offlineDemo = false;
     username = '';
+    fullName = '';
+    plan = '';
+    planStatus = '';
+    trialEndsAt = '';
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
@@ -208,8 +274,17 @@ class SyncService {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (data['ok'] != true) return false;
       _csrf = (data['csrf'] ?? _csrf).toString();
+      final sn = (data['store_name'] ?? '').toString().trim();
+      if (sn.isNotEmpty) storeName = sn;
+      if (data['plan'] != null) plan = data['plan'].toString();
+      if (data['status'] != null) planStatus = data['status'].toString();
+      if (data['trial_ends_at'] != null) trialEndsAt = data['trial_ends_at'].toString();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('csrf_token', _csrf);
+      await prefs.setString('store_name', storeName);
+      await prefs.setString('plan', plan);
+      await prefs.setString('plan_status', planStatus);
+      await prefs.setString('trial_ends_at', trialEndsAt);
       return true;
     } catch (_) {
       return false;
@@ -257,7 +332,7 @@ class SyncService {
     try {
       final okSession = await _refreshSession();
       if (!okSession) {
-        return const SyncResult(message: 'Session expired or server unreachable. Sign in again to sync.');
+        return const SyncResult(message: 'Session expired or subscription paused. Sign in again to sync.');
       }
 
       // 1. Push pending sales
@@ -281,8 +356,7 @@ class SyncService {
             await LocalDb.instance.markSaleError(uuid, body['error']?.toString() ?? 'Rejected by server');
             errors++;
           }
-        } catch (e) {
-          // Network dropped mid-sync; keep as PENDING.
+        } catch (_) {
           break;
         }
       }
