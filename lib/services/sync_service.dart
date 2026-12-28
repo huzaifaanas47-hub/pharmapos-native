@@ -40,6 +40,7 @@ class SyncService {
   String serverUrl = '';
   String username = '';
   String fullName = '';
+  String role = 'ADMIN';
   String storeName = 'PharmaPOS';
   String plan = '';
   String planStatus = '';
@@ -63,6 +64,7 @@ class SyncService {
     serverUrl = prefs.getString('server_url') ?? '';
     username = prefs.getString('username') ?? '';
     fullName = prefs.getString('full_name') ?? '';
+    role = prefs.getString('role') ?? 'ADMIN';
     storeName = prefs.getString('store_name') ?? 'PharmaPOS';
     plan = prefs.getString('plan') ?? '';
     planStatus = prefs.getString('plan_status') ?? '';
@@ -82,20 +84,23 @@ class SyncService {
       final cameBack = !isOnline && nowOnline;
       isOnline = nowOnline;
       _notify();
-      if (cameBack && isLoggedIn && !offlineDemo) {
-        syncAll();
-      }
+      if (cameBack && isLoggedIn && !offlineDemo) syncAll();
     });
 
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (isOnline && isLoggedIn && !offlineDemo) {
-        syncAll();
-      }
+      if (isOnline && isLoggedIn && !offlineDemo) syncAll();
     });
   }
 
   bool get isLoggedIn => offlineDemo || (_cookie.isNotEmpty && serverUrl.isNotEmpty);
+
+  void updateLocalStoreName(String name) {
+    if (name.trim().isNotEmpty) {
+      storeName = name.trim();
+      _notify();
+    }
+  }
 
   String get planBadgeText {
     if (offlineDemo) return 'Offline Demo';
@@ -127,9 +132,7 @@ class SyncService {
     if (raw == null || raw.isEmpty) return;
     final parts = raw.split(',').map((s) => s.split(';').first.trim()).where((s) => s.contains('='));
     for (final p in parts) {
-      if (p.startsWith('pharmapos=')) {
-        _cookie = p;
-      }
+      if (p.startsWith('pharmapos=')) _cookie = p;
     }
   }
 
@@ -144,12 +147,14 @@ class SyncService {
     offlineDemo = true;
     username = 'demo';
     fullName = 'Demo Pharmacist';
+    role = 'ADMIN';
     storeName = 'Demo Pharmacy';
     plan = 'DEMO';
     planStatus = 'TRIAL';
     trialEndsAt = '';
     referralCode = 'DEM1234';
     await LocalDb.instance.seedDemoCatalog();
+    await LocalDb.instance.saveStoreSettings({'store_name': storeName, 'address': 'Main Market, Lahore', 'phone': '0300-1234567', 'drug_license_no': 'DL-DEMO-01', 'license_expiry': '2028-12-31', 'license_type': 'FORM_9_PHARMACY'});
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('offline_demo', true);
     await prefs.setString('username', username);
@@ -159,11 +164,7 @@ class SyncService {
     _notify();
   }
 
-  Future<String?> login({
-    required String baseUrl,
-    required String user,
-    required String password,
-  }) async {
+  Future<String?> login({required String baseUrl, required String user, required String password}) async {
     var base = _cleanBase(baseUrl);
     if (base.isEmpty || (!base.startsWith('http://') && !base.startsWith('https://'))) {
       return 'Enter your full server URL (e.g. https://yoursite.com/pa1/index.php).';
@@ -178,9 +179,7 @@ class SyncService {
           getRes = retryRes;
         }
       }
-      if (getRes.statusCode != 200) {
-        return 'Cannot reach login page (HTTP ${getRes.statusCode}). Check Server URL.';
-      }
+      if (getRes.statusCode != 200) return 'Cannot reach login page (HTTP ${getRes.statusCode}). Check Server URL.';
       _captureCookie(getRes);
       final csrfMatch = RegExp(r'name="_csrf"\s+value="([^"]+)"').firstMatch(getRes.body);
       final formCsrf = csrfMatch?.group(1) ?? '';
@@ -197,7 +196,7 @@ class SyncService {
       _captureCookie(postRes);
 
       if (postRes.statusCode != 302 && postRes.statusCode != 303 && postRes.statusCode != 200) {
-        return 'Login failed (HTTP ${postRes.statusCode}). Check server URL.';
+        return 'Login failed (HTTP ${postRes.statusCode}).';
       }
 
       final sessRes = await http.get(Uri.parse('$base/api/session'), headers: _headers()).timeout(const Duration(seconds: 15));
@@ -206,7 +205,7 @@ class SyncService {
           final b = jsonDecode(sessRes.body) as Map<String, dynamic>;
           return (b['error'] ?? 'Subscription expired or suspended.').toString();
         } catch (_) {
-          return 'Subscription expired or suspended. Contact Super Admin.';
+          return 'Subscription expired or suspended.';
         }
       }
       if (sessRes.statusCode != 200) return 'Invalid username or password.';
@@ -217,6 +216,7 @@ class SyncService {
       serverUrl = base;
       username = (sess['username'] ?? user).toString();
       fullName = (sess['full_name'] ?? username).toString();
+      role = (sess['role'] ?? 'ADMIN').toString();
       final sn = (sess['store_name'] ?? '').toString().trim();
       storeName = sn.isNotEmpty ? sn : 'PharmaPOS';
       plan = (sess['plan'] ?? '').toString();
@@ -229,6 +229,7 @@ class SyncService {
       await prefs.setString('server_url', serverUrl);
       await prefs.setString('username', username);
       await prefs.setString('full_name', fullName);
+      await prefs.setString('role', role);
       await prefs.setString('store_name', storeName);
       await prefs.setString('plan', plan);
       await prefs.setString('plan_status', planStatus);
@@ -290,6 +291,7 @@ class SyncService {
     }
   }
 
+  /// Pulls catalog + store settings + qualified persons + customers + suppliers in one call.
   Future<bool> refreshCatalog() async {
     if (offlineDemo || serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
@@ -297,14 +299,41 @@ class SyncService {
       if (res.statusCode != 200) return false;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (data['ok'] != true || data['items'] is! List) return false;
-      final items = (data['items'] as List).cast<Map<String, dynamic>>();
-      await LocalDb.instance.replaceMedicines(items);
+      await LocalDb.instance.replaceMedicines((data['items'] as List).cast<Map<String, dynamic>>());
+      if (data['store'] is Map) {
+        final st = Map<String, dynamic>.from(data['store'] as Map);
+        await LocalDb.instance.saveStoreSettings(st);
+        final sn = (st['store_name'] ?? '').toString().trim();
+        if (sn.isNotEmpty) storeName = sn;
+      }
+      if (data['qps'] is List) {
+        await LocalDb.instance.replaceQualifiedPersons((data['qps'] as List).cast<Map<String, dynamic>>());
+      }
+      if (data['customers'] is List) {
+        await LocalDb.instance.mergeServerCustomers((data['customers'] as List).cast<Map<String, dynamic>>());
+      }
+      if (data['suppliers'] is List) {
+        await LocalDb.instance.replaceSuppliers((data['suppliers'] as List).cast<Map<String, dynamic>>());
+      }
       lastSyncAt = DateTime.now().toIso8601String();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_sync_at', lastSyncAt!);
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<String?> postDirect(String path, Map<String, dynamic> body) async {
+    if (offlineDemo || !isOnline || serverUrl.isEmpty) return null;
+    try {
+      await _refreshSession();
+      final res = await http.post(Uri.parse('$serverUrl$path'), headers: _headers(json: true), body: jsonEncode(body)).timeout(const Duration(seconds: 15));
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode == 200 && data['ok'] == true) return null;
+      return (data['error'] ?? 'Request failed').toString();
+    } catch (e) {
+      return e.toString();
     }
   }
 
@@ -319,13 +348,9 @@ class SyncService {
     var catalogOk = false;
 
     try {
-      if (!await _refreshSession()) {
-        return const SyncResult(message: 'Session expired or paused. Sign in again to sync.');
-      }
+      if (!await _refreshSession()) return const SyncResult(message: 'Session expired or paused. Sign in again to sync.');
 
-      // 1. Push pending new/edited medicines
-      final meds = await LocalDb.instance.getPendingMedicines(status: 'PENDING');
-      for (final row in meds) {
+      for (final row in await LocalDb.instance.getPendingMedicines(status: 'PENDING')) {
         final uuid = row['client_uuid'].toString();
         final localId = row['local_med_id'] as int;
         try {
@@ -343,15 +368,9 @@ class SyncService {
         }
       }
 
-      // 2. Push pending customers
-      final custs = await LocalDb.instance.getCustomers(syncStatus: 'PENDING');
-      for (final c in custs) {
+      for (final c in await LocalDb.instance.getCustomers(syncStatus: 'PENDING')) {
         try {
-          final res = await http.post(
-            Uri.parse('$serverUrl/api/customers'),
-            headers: _headers(json: true),
-            body: jsonEncode({'name': c['name'], 'phone': c['phone']}),
-          ).timeout(const Duration(seconds: 15));
+          final res = await http.post(Uri.parse('$serverUrl/api/customers'), headers: _headers(json: true), body: jsonEncode({'name': c['name'], 'phone': c['phone']})).timeout(const Duration(seconds: 15));
           final body = jsonDecode(res.body) as Map<String, dynamic>;
           if (res.statusCode == 200 && body['ok'] == true) {
             await LocalDb.instance.markCustomerSynced(c['id'] as int, int.tryParse(body['id'].toString()) ?? 0);
@@ -362,9 +381,7 @@ class SyncService {
         }
       }
 
-      // 3. Push pending stock receiving batches
-      final recs = await LocalDb.instance.getReceivingQueue(status: 'PENDING');
-      for (final r in recs) {
+      for (final r in await LocalDb.instance.getReceivingQueue(status: 'PENDING')) {
         final uuid = r['client_uuid'].toString();
         try {
           final res = await http.post(Uri.parse('$serverUrl/api/receiving'), headers: _headers(json: true), body: r['payload'].toString()).timeout(const Duration(seconds: 20));
@@ -381,9 +398,7 @@ class SyncService {
         }
       }
 
-      // 4. Push pending sales (idempotent via client_uuid)
-      final sales = await LocalDb.instance.getQueue(status: 'PENDING');
-      for (final row in sales) {
+      for (final row in await LocalDb.instance.getQueue(status: 'PENDING')) {
         final uuid = row['client_uuid'].toString();
         try {
           final res = await http.post(Uri.parse('$serverUrl/api/sales'), headers: _headers(json: true), body: row['payload'].toString()).timeout(const Duration(seconds: 20));
@@ -400,21 +415,13 @@ class SyncService {
         }
       }
 
-      // 5. Push pending cold-chain readings
-      final temps = await LocalDb.instance.getTemperatureLogs(status: 'PENDING');
-      for (final row in temps) {
+      for (final row in await LocalDb.instance.getTemperatureLogs(status: 'PENDING')) {
         final uuid = row['client_uuid'].toString();
         try {
           final res = await http.post(
             Uri.parse('$serverUrl/api/temperature'),
             headers: _headers(json: true),
-            body: jsonEncode({
-              'client_uuid': uuid,
-              'zone': row['zone'],
-              'reading_c': row['reading_c'].toString(),
-              'corrective_action': row['note'],
-              'recorded_at': row['created_at'],
-            }),
+            body: jsonEncode({'client_uuid': uuid, 'zone': row['zone'], 'reading_c': row['reading_c'].toString(), 'corrective_action': row['note'], 'recorded_at': row['created_at']}),
           ).timeout(const Duration(seconds: 15));
           final body = jsonDecode(res.body) as Map<String, dynamic>;
           if (res.statusCode == 200 && body['ok'] == true) {
@@ -429,13 +436,12 @@ class SyncService {
         }
       }
 
-      // 6. Pull fresh catalog
       catalogOk = await refreshCatalog();
 
       final parts = <String>[
         if (sSales > 0) '$sSales sale(s)',
         if (sMeds > 0) '$sMeds item(s)',
-        if (sRec > 0) '$sRec stock batch(es)',
+        if (sRec > 0) '$sRec batch(es)',
         if (sCust > 0) '$sCust customer(s)',
         if (sTemp > 0) '$sTemp temp log(s)',
       ];
@@ -447,9 +453,7 @@ class SyncService {
         syncedTemps: sTemp,
         errors: errs,
         catalogUpdated: catalogOk,
-        message: (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') +
-            (errs > 0 ? ' • $errs need review' : '') +
-            (catalogOk ? ' • Catalog refreshed' : ''),
+        message: (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') + (errs > 0 ? ' • $errs need review' : '') + (catalogOk ? ' • Catalog refreshed' : ''),
       );
     } finally {
       isSyncing = false;

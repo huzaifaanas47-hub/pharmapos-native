@@ -5,12 +5,14 @@ import 'package:uuid/uuid.dart';
 import 'db/local_db.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/bills_screen.dart';
+import 'screens/compliance_screen.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/inventory_screen.dart';
 import 'screens/receiving_screen.dart';
-import 'screens/tools_screen.dart';
+import 'screens/reports_screen.dart';
 import 'services/sync_service.dart';
 import 'theme.dart';
+import 'utils/export_util.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,12 +24,7 @@ void main() async {
 class PharmaPosApp extends StatelessWidget {
   const PharmaPosApp({super.key});
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PharmaPOS',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
+  ThemeData _darkTheme() => ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: AppColors.bg,
         colorScheme: const ColorScheme.dark(
           primary: AppColors.accent,
@@ -48,8 +45,51 @@ class PharmaPosApp extends StatelessWidget {
           elevation: 0,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppColors.border)),
         ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: AppColors.border)),
+        ),
+      );
+
+  ThemeData _lightTheme() => ThemeData.light(useMaterial3: true).copyWith(
+        scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+        colorScheme: const ColorScheme.light(
+          primary: Color(0xFF0284C7),
+          secondary: AppColors.indigo,
+          surface: Colors.white,
+          error: Color(0xFFDC2626),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        ),
+        cardTheme: CardThemeData(
+          color: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: AppColors.themeMode,
+      builder: (_, mode, __) => MaterialApp(
+        title: 'PharmaPOS',
+        debugShowCheckedModeBanner: false,
+        themeMode: mode,
+        theme: _lightTheme(),
+        darkTheme: _darkTheme(),
+        home: const _RootGate(),
       ),
-      home: const _RootGate(),
     );
   }
 }
@@ -116,10 +156,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(center: Alignment(0.7, -0.8), radius: 1.4, colors: [Color(0xFF131B35), AppColors.bg]),
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0.7, -0.8),
+            radius: 1.4,
+            colors: isDark ? const [Color(0xFF131B35), AppColors.bg] : const [Color(0xFFE0F2FE), Color(0xFFF1F5F9)],
+          ),
         ),
         child: Center(
           child: SingleChildScrollView(
@@ -129,10 +174,10 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Container(
                 padding: const EdgeInsets.all(26),
                 decoration: BoxDecoration(
-                  color: AppColors.surface,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: AppColors.border),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 40, offset: const Offset(0, 18))],
+                  border: Border.all(color: isDark ? AppColors.border : const Color(0xFFCBD5E1)),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.45 : 0.1), blurRadius: 40, offset: const Offset(0, 18))],
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -147,12 +192,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: const Center(child: Text('P', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white))),
                         ),
                         const SizedBox(width: 14),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                              Text('v2.0 • Full Offline SQLite Suite', style: TextStyle(fontSize: 12, color: Colors.white60)),
+                              const Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+                              Text('v3.0 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
                             ],
                           ),
                         ),
@@ -205,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Text(_busy ? 'Connecting…' : 'Sign In & Sync', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     ),
                     const SizedBox(height: 14),
-                    const Divider(color: AppColors.border),
+                    const Divider(),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: _busy ? null : () => SyncService.instance.startOfflineDemo(),
@@ -266,6 +311,9 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 960;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = Theme.of(context).colorScheme.surface;
+
     final pages = [
       DashboardScreen(onNavigate: _go, onSync: _manualSync),
       PosScreen(onChanged: _refresh),
@@ -273,7 +321,8 @@ class _HomeShellState extends State<HomeShell> {
       InventoryScreen(onChanged: _refresh),
       ReceivingScreen(onChanged: _refresh),
       AccountsScreen(onChanged: _refresh),
-      ToolsScreen(onSync: _manualSync, onChanged: _refresh),
+      ComplianceScreen(onSync: _manualSync, onChanged: _refresh),
+      const ReportsScreen(),
       SettingsScreen(onChanged: _refresh),
     ];
     final items = const [
@@ -283,7 +332,8 @@ class _HomeShellState extends State<HomeShell> {
       (Icons.inventory_2_outlined, Icons.inventory_2, 'Items'),
       (Icons.download_outlined, Icons.download, 'Receive'),
       (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Accounts'),
-      (Icons.sync_alt_outlined, Icons.sync_alt, 'Tools'),
+      (Icons.shield_outlined, Icons.shield, 'Compliance'),
+      (Icons.analytics_outlined, Icons.analytics, 'Reports'),
       (Icons.settings_outlined, Icons.settings, 'Settings'),
     ];
 
@@ -293,7 +343,7 @@ class _HomeShellState extends State<HomeShell> {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         title: Row(
           children: [
@@ -312,7 +362,7 @@ class _HomeShellState extends State<HomeShell> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                 decoration: BoxDecoration(color: AppColors.indigo.withOpacity(0.18), borderRadius: BorderRadius.circular(99), border: Border.all(color: AppColors.indigo.withOpacity(0.45))),
-                child: Text(planBadge, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFC4B5FD))),
+                child: Text(planBadge, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFC4B5FD) : AppColors.indigo)),
               ),
             ],
           ],
@@ -330,13 +380,20 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           if (_pending > 0)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(color: AppColors.warn.withOpacity(0.15), borderRadius: BorderRadius.circular(99)),
               child: Text('$_pending', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.warn)),
             ),
+          IconButton(
+            tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            onPressed: () {
+              AppColors.themeMode.value = isDark ? ThemeMode.light : ThemeMode.dark;
+            },
+            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+          ),
           IconButton(tooltip: 'Sync Now', onPressed: sync.isSyncing ? null : _manualSync, icon: const Icon(Icons.sync)),
           const SizedBox(width: 4),
         ],
@@ -344,16 +401,16 @@ class _HomeShellState extends State<HomeShell> {
       drawer: wide
           ? null
           : Drawer(
-              backgroundColor: AppColors.surface,
+              backgroundColor: surface,
               child: SafeArea(
                 child: Column(
                   children: [
                     ListTile(
-                      leading: CircleAvatar(backgroundColor: AppColors.indigo, child: Text(sync.storeName.isNotEmpty ? sync.storeName[0].toUpperCase() : 'P')),
+                      leading: CircleAvatar(backgroundColor: AppColors.indigo, child: Text(sync.storeName.isNotEmpty ? sync.storeName[0].toUpperCase() : 'P', style: const TextStyle(color: Colors.white))),
                       title: Text(sync.storeName, style: const TextStyle(fontWeight: FontWeight.bold)),
                       subtitle: Text('${sync.fullName.isNotEmpty ? sync.fullName : sync.username}${planBadge.isNotEmpty ? ' • $planBadge' : ''}', style: const TextStyle(fontSize: 12)),
                     ),
-                    const Divider(color: AppColors.border),
+                    const Divider(),
                     Expanded(
                       child: ListView(
                         children: [
@@ -361,7 +418,7 @@ class _HomeShellState extends State<HomeShell> {
                             ListTile(
                               selected: _tab == i,
                               selectedTileColor: AppColors.accent.withOpacity(0.12),
-                              leading: Icon(items[i].$1, color: _tab == i ? AppColors.accent : Colors.white70),
+                              leading: Icon(items[i].$1, color: _tab == i ? AppColors.accent : null),
                               title: Text(items[i].$3, style: TextStyle(fontWeight: _tab == i ? FontWeight.bold : FontWeight.normal)),
                               trailing: (i == 6 && _pending > 0) ? Badge(label: Text('$_pending')) : null,
                               onTap: () {
@@ -384,7 +441,7 @@ class _HomeShellState extends State<HomeShell> {
                 constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height - 56),
                 child: IntrinsicHeight(
                   child: NavigationRail(
-                    backgroundColor: AppColors.surface,
+                    backgroundColor: surface,
                     selectedIndex: _tab,
                     onDestinationSelected: _go,
                     labelType: NavigationRailLabelType.all,
@@ -393,7 +450,7 @@ class _HomeShellState extends State<HomeShell> {
                         NavigationRailDestination(
                           icon: (i == 6 && _pending > 0) ? Badge(label: Text('$_pending'), child: Icon(items[i].$1)) : Icon(items[i].$1),
                           selectedIcon: Icon(items[i].$2),
-                          label: Text(items[i].$3, style: const TextStyle(fontSize: 11)),
+                          label: Text(items[i].$3, style: const TextStyle(fontSize: 10.5)),
                         ),
                     ],
                   ),
@@ -406,7 +463,7 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: wide
           ? null
           : NavigationBar(
-              backgroundColor: AppColors.surface,
+              backgroundColor: surface,
               selectedIndex: _tab <= 3 ? _tab : (_tab == 5 ? 4 : 0),
               onDestinationSelected: (i) => _go(i == 4 ? 5 : i),
               destinations: const [
@@ -451,12 +508,14 @@ class PosScreen extends StatefulWidget {
 
 class _PosScreenState extends State<PosScreen> {
   final _searchCtrl = TextEditingController();
+  final _searchFocus = FocusNode();
   final _discCtrl = TextEditingController();
   final _paidCtrl = TextEditingController();
   final _buyerCtrl = TextEditingController();
   final _money = NumberFormat('#,##0.00');
   List<Map<String, dynamic>> _meds = [];
   List<Map<String, dynamic>> _customers = [];
+  List<Map<String, dynamic>> _qps = [];
   final List<_CartLine> _cart = [];
   final List<_HeldBill> _held = [];
   int? _customerId;
@@ -471,13 +530,25 @@ class _PosScreenState extends State<PosScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    _searchCtrl.dispose();
+    _discCtrl.dispose();
+    _paidCtrl.dispose();
+    _buyerCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final rows = await LocalDb.instance.getMedicines(query: _searchCtrl.text);
     final custs = await LocalDb.instance.getCustomers();
+    final qps = await LocalDb.instance.getQualifiedPersons();
     if (mounted) {
       setState(() {
         _meds = rows;
         _customers = custs;
+        _qps = qps;
       });
     }
   }
@@ -500,6 +571,18 @@ class _PosScreenState extends State<PosScreen> {
   double get _total => (_subtotal - _discount).clamp(0, double.infinity);
   double get _paid => double.tryParse(_paidCtrl.text) ?? 0.0;
   double get _change => (_paid - _total) > 0 ? (_paid - _total) : 0.0;
+
+  void _cycleLastUnit() {
+    if (_cart.isEmpty) return;
+    final c = _cart.last;
+    final order = <String>['unit'];
+    if (c.ups > 1 && c.spb > 1) order.add('strip');
+    if (c.ups * c.spb > 1) order.add('box');
+    if (order.length <= 1) return;
+    final next = order[(order.indexOf(c.unit) + 1) % order.length];
+    setState(() => c.unit = next);
+    showAppToast(context, '${c.med['name']}: switched to ${c.unitLabel}');
+  }
 
   void _holdBill() {
     if (_cart.isEmpty) return;
@@ -529,7 +612,6 @@ class _PosScreenState extends State<PosScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
         title: const Text('Add Customer'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -559,7 +641,28 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  bool _isQuarantined(Map<String, dynamic> m) => (m['is_quarantined'] as int?) == 1;
+
+  bool _isControlled(_CartLine c) {
+    final m = c.med;
+    return (m['is_schedule_b'] as int?) == 1 ||
+        (m['is_schedule_d'] as int?) == 1 ||
+        (m['is_schedule_e'] as int?) == 1 ||
+        (m['needs_rx'] as int?) == 1;
+  }
+
+  String _schedLabel(Map<String, dynamic> m) {
+    final tags = <String>[
+      if ((m['is_schedule_b'] as int?) == 1) 'B',
+      if ((m['is_schedule_d'] as int?) == 1) 'D',
+      if ((m['is_schedule_e'] as int?) == 1) 'E',
+      if ((m['needs_rx'] as int?) == 1 && (m['is_schedule_b'] as int?) != 1 && (m['is_schedule_d'] as int?) != 1 && (m['is_schedule_e'] as int?) != 1) 'Rx',
+    ];
+    return tags.join('/');
+  }
+
   void _quickAdd(Map<String, dynamic> m) {
+    if (_isQuarantined(m)) return showAppToast(context, 'BLOCKED: ${m['name']} is under recall quarantine!', isError: true);
     if (((m['stock'] as int?) ?? 0) <= 0) return showAppToast(context, 'Out of stock: ${m['name']}');
     setState(() {
       final idx = _cart.indexWhere((c) => c.med['id'] == m['id'] && c.unit == 'unit');
@@ -572,6 +675,7 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _openPicker(Map<String, dynamic> m) async {
+    if (_isQuarantined(m)) return showAppToast(context, 'BLOCKED: ${m['name']} is quarantined (${m['recall_ref']})!', isError: true);
     final stock = (m['stock'] as int?) ?? 0;
     if (stock <= 0) return showAppToast(context, 'Out of stock: ${m['name']}');
     final ups = (m['units_per_strip'] as int?) ?? 1;
@@ -586,13 +690,19 @@ class _PosScreenState extends State<PosScreen> {
         builder: (ctx, setD) {
           final base = qty * (unit == 'box' ? ups * spb : (unit == 'strip' ? ups : 1));
           final line = (ups * spb) > 0 ? mrp * base / (ups * spb) : 0.0;
+          final sched = _schedLabel(m);
           return AlertDialog(
-            backgroundColor: AppColors.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: AppColors.border)),
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Available: $stock ${m['base_unit']}', style: const TextStyle(fontSize: 11, color: AppColors.ok, fontWeight: FontWeight.bold)),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    Text('Available: $stock ${m['base_unit']}', style: const TextStyle(fontSize: 11, color: AppColors.ok, fontWeight: FontWeight.bold)),
+                    if (sched.isNotEmpty)
+                      Text('Schedule $sched', style: const TextStyle(fontSize: 11, color: AppColors.warn, fontWeight: FontWeight.bold)),
+                  ],
+                ),
                 Text('${m['name']} ${m['strength']}'.trim(), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               ],
             ),
@@ -602,7 +712,7 @@ class _PosScreenState extends State<PosScreen> {
               children: [
                 Container(
                   padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: AppColors.field, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
+                  decoration: BoxDecoration(color: AppColors.accent.withOpacity(0.08), borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.accent.withOpacity(0.25))),
                   child: Text('Batch #${m['fefo_batch']} • Exp: ${m['fefo_expiry']}', style: const TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(height: 12),
@@ -643,18 +753,158 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
+  Future<Map<String, dynamic>?> _promptControlledApproval(List<_CartLine> ctrlLines) async {
+    final qps = await LocalDb.instance.getQualifiedPersons();
+    final drCtrl = TextEditingController();
+    final pmdcCtrl = TextEditingController();
+    final patCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    int? qpId = qps.isNotEmpty ? (qps.first['id'] as int) : null;
+    String? err;
+
+    if (!mounted) return null;
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Schedule B / D / E Register Entry'),
+          content: SingleChildScrollView(
+            child: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: AppColors.warn.withOpacity(0.12), borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.warn.withOpacity(0.35))),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final c in ctrlLines)
+                          Text('• ${c.med['name']} ${c.med['strength']} (${c.qty}x ${c.unitLabel}) [${_schedLabel(c.med)}]', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  if (qps.isEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: AppColors.bad.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
+                      child: const Text('No Qualified Person / Admin found. Add one in Settings → Staff & Approval PINs.', style: TextStyle(fontSize: 12, color: AppColors.bad)),
+                    ),
+                  ],
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(err!, style: const TextStyle(color: AppColors.bad, fontSize: 12, fontWeight: FontWeight.bold)),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(child: TextField(controller: drCtrl, decoration: const InputDecoration(labelText: 'Doctor Name *'))),
+                    const SizedBox(width: 8),
+                    Expanded(child: TextField(controller: pmdcCtrl, decoration: const InputDecoration(labelText: 'PMDC #'))),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(child: TextField(controller: patCtrl, decoration: const InputDecoration(labelText: 'Patient Name *'))),
+                    const SizedBox(width: 8),
+                    Expanded(child: TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone / Address'))),
+                  ]),
+                  const SizedBox(height: 8),
+                  if (qps.isNotEmpty)
+                    DropdownButtonFormField<int>(
+                      value: qpId,
+                      decoration: const InputDecoration(labelText: 'Qualified Person'),
+                      items: qps
+                          .map((q) => DropdownMenuItem<int>(
+                                value: q['id'] as int,
+                                child: Text('${q['full_name']} (${q['role'] == 'ADMIN' ? 'Admin' : 'Pharmacist'})'),
+                              ))
+                          .toList(),
+                      onChanged: (v) => setD(() => qpId = v),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(labelText: 'Approval PIN (4–6 digits)', counterText: ''),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                if (drCtrl.text.trim().isEmpty || patCtrl.text.trim().isEmpty) {
+                  return setD(() => err = 'Doctor name and Patient name are required.');
+                }
+                final selQp = qps.where((q) => q['id'] == qpId).firstOrNull;
+                final savedPin = (selQp?['pin'] ?? '').toString().trim();
+                if (savedPin.isNotEmpty && pinCtrl.text.trim() != savedPin) {
+                  return setD(() => err = 'Invalid Approval PIN for ${selQp?['full_name']}.');
+                }
+                Navigator.pop(ctx, {
+                  'doctor_name': drCtrl.text.trim(),
+                  'doctor_pmdc': pmdcCtrl.text.trim(),
+                  'patient_name': patCtrl.text.trim(),
+                  'patient_contact': phoneCtrl.text.trim(),
+                  'qp_id': qpId,
+                  'approved_by': (selQp?['full_name'] ?? SyncService.instance.fullName).toString(),
+                  'pin': pinCtrl.text.trim(),
+                });
+              },
+              style: FilledButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: const Color(0xFF041320)),
+              child: const Text('Approve & Complete Sale', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _checkout() async {
     if (_cart.isEmpty) return;
     if (_payment == 'UDHAR' && _customerId == null) {
-      return showAppToast(context, 'Choose or add an Udhar customer first.');
+      return showAppToast(context, 'Choose or add an Udhar customer first.', isError: true);
+    }
+
+    final ctrlLines = _cart.where(_isControlled).toList();
+    Map<String, dynamic>? rxData;
+    if (ctrlLines.isNotEmpty) {
+      rxData = await _promptControlledApproval(ctrlLines);
+      if (rxData == null) return; // cancelled
     }
 
     final cust = _customerId == null ? null : _customers.where((c) => c['id'] == _customerId).firstOrNull;
     final custName = cust?['name']?.toString() ?? 'Walk-in Customer';
     final uuid = const Uuid().v4();
+    final invRef = 'LOC-${uuid.substring(0, 6).toUpperCase()}';
+    final subtotal = _subtotal;
     final total = _total;
     final disc = _discount;
     final paid = _paid > 0 ? _paid : total;
+    final change = (paid - total) > 0 ? (paid - total) : 0.0;
+    final buyerNtn = _buyerCtrl.text.trim();
+    final payMethod = _payment;
+    final nowStr = DateFormat('dd MMM yyyy hh:mm a').format(DateTime.now());
+
+    final itemMaps = _cart
+        .map((c) => {
+              'medicine_id': c.med['id'],
+              'name': '${c.med['name']} ${c.med['strength']}'.trim(),
+              'unit': c.unit,
+              'qty': c.qty,
+              'base_qty': c.baseQty,
+              'line_total': double.parse(c.lineTotal.toStringAsFixed(2)),
+            })
+        .toList();
+
     final linesSnapshot = _cart.map((c) => '${c.med['name']} | ${c.qty}x ${c.unitLabel} | Rs ${_money.format(c.lineTotal)}').toList();
 
     final payload = {
@@ -662,47 +912,73 @@ class _PosScreenState extends State<PosScreen> {
       'expected_total': total.toStringAsFixed(2),
       'discount': disc.toStringAsFixed(2),
       'paid': paid.toStringAsFixed(2),
-      'payment_method': _payment,
+      'payment_method': payMethod,
       'customer_id': cust?['server_id']?.toString() ?? '',
-      'buyer_ntn_cnic': _buyerCtrl.text.trim(),
-      'items': _cart
-          .map((c) => {
-                'medicine_id': c.med['id'],
-                'name': '${c.med['name']} ${c.med['strength']}'.trim(),
-                'unit': c.unit,
-                'qty': c.qty,
-                'base_qty': c.baseQty,
-              })
-          .toList(),
+      'buyer_ntn_cnic': buyerNtn,
+      if (rxData != null) ...{
+        'qp_id': rxData['qp_id']?.toString() ?? '',
+        'pin': rxData['pin'] ?? '',
+        'prescription': {
+          'doctor_name': rxData['doctor_name'],
+          'doctor_pmdc': rxData['doctor_pmdc'],
+          'patient_name': rxData['patient_name'],
+          'patient_contact': rxData['patient_contact'],
+        },
+      },
+      'items': itemMaps,
     };
-    final summary = '${_cart.length} item(s) • Rs. ${_money.format(total)} ($_payment)';
+    final summary = '${_cart.length} item(s) • Rs. ${_money.format(total)} ($payMethod)';
 
     await LocalDb.instance.queueSale(
       clientUuid: uuid,
       summary: summary,
       total: total,
       discount: disc,
-      paymentMethod: _payment,
+      paymentMethod: payMethod,
       customerName: custName,
+      buyerNtn: buyerNtn,
       payload: payload,
     );
     await LocalDb.instance.deductLocalStock(_cart.map((c) => {'medicine_id': c.med['id'], 'base_qty': c.baseQty}).toList());
 
-    if (_payment == 'UDHAR' && _customerId != null) {
+    if (rxData != null) {
+      for (final c in ctrlLines) {
+        final curStock = (c.med['stock'] as int?) ?? 0;
+        final after = (curStock - c.baseQty) < 0 ? 0 : (curStock - c.baseQty);
+        await LocalDb.instance.logControlledEntry({
+          'entry_type': 'SALE',
+          'invoice_ref': invRef,
+          'schedules': _schedLabel(c.med),
+          'doctor_name': rxData['doctor_name'],
+          'doctor_pmdc': rxData['doctor_pmdc'],
+          'patient_name': rxData['patient_name'],
+          'patient_contact': rxData['patient_contact'],
+          'medicine_name': '${c.med['name']} ${c.med['strength']}'.trim(),
+          'manufacturer': c.med['manufacturer'] ?? '',
+          'batch_no': c.med['fefo_batch'] ?? '',
+          'qty_label': '${c.qty}x ${c.unitLabel}',
+          'balance_after': after,
+          'approved_by': rxData['approved_by'],
+        });
+      }
+    }
+
+    if (payMethod == 'UDHAR' && _customerId != null) {
       await LocalDb.instance.addLedgerEntry(customerId: _customerId!, amount: total, note: 'POS Sale ($custName)');
     }
 
     final slip = StringBuffer()
       ..writeln(SyncService.instance.storeName)
-      ..writeln(DateFormat('dd MMM yyyy hh:mm a').format(DateTime.now()))
+      ..writeln(nowStr)
+      ..writeln('Invoice: $invRef')
       ..writeln('Customer: $custName')
-      ..writeln('Payment: $_payment')
+      ..writeln('Payment: $payMethod')
       ..writeln('----------------------------')
       ..writeln(linesSnapshot.join('\n'))
       ..writeln('----------------------------')
-      ..writeln(disc > 0 ? 'Discount: Rs. ${_money.format(disc)}' : 'Subtotal: Rs. ${_money.format(_subtotal)}')
+      ..writeln(disc > 0 ? 'Discount: Rs. ${_money.format(disc)}' : 'Subtotal: Rs. ${_money.format(subtotal)}')
       ..writeln('TOTAL: Rs. ${_money.format(total)}')
-      ..writeln('Paid: Rs. ${_money.format(paid)} | Change: Rs. ${_money.format(_change)}')
+      ..writeln('Paid: Rs. ${_money.format(paid)} | Change: Rs. ${_money.format(change)}')
       ..writeln('Thank you!');
 
     setState(() {
@@ -722,10 +998,31 @@ class _PosScreenState extends State<PosScreen> {
     }
 
     if (mounted) {
+      Future<void> printHtml(String widthMm) async {
+        final st = await LocalDb.instance.getStoreSettings();
+        final path = await ExportUtil.printReceiptHtml(
+          storeName: (st['store_name'] ?? SyncService.instance.storeName).toString(),
+          address: (st['address'] ?? '').toString(),
+          phone: (st['phone'] ?? '').toString(),
+          footer: (st['receipt_footer'] ?? 'Thank you for visiting!').toString(),
+          invoiceNo: invRef,
+          dateStr: nowStr,
+          customerName: custName,
+          paymentMethod: payMethod,
+          items: itemMaps,
+          subtotal: subtotal,
+          discount: disc,
+          total: total,
+          paid: paid,
+          change: change,
+          widthMm: widthMm,
+        );
+        if (mounted) showAppToast(context, 'Receipt saved ($widthMm mm): $path');
+      }
+
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
           title: const Row(
             children: [
               Icon(Icons.check_circle, color: AppColors.ok),
@@ -735,17 +1032,27 @@ class _PosScreenState extends State<PosScreen> {
           ),
           content: Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppColors.field, borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
+            decoration: BoxDecoration(color: Colors.black.withOpacity(0.18), borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.border)),
             child: SelectableText(slip.toString(), style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.45)),
           ),
           actions: [
+            TextButton.icon(
+              onPressed: () => printHtml('58'),
+              icon: const Icon(Icons.print_outlined, size: 16),
+              label: const Text('58mm'),
+            ),
+            TextButton.icon(
+              onPressed: () => printHtml('80'),
+              icon: const Icon(Icons.print, size: 16),
+              label: const Text('80mm'),
+            ),
             TextButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: slip.toString()));
                 if (mounted) showAppToast(context, 'Receipt copied!');
               },
               icon: const Icon(Icons.copy, size: 16),
-              label: const Text('Copy Slip'),
+              label: const Text('Copy'),
             ),
             FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('New Sale')),
           ],
@@ -758,15 +1065,32 @@ class _PosScreenState extends State<PosScreen> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 960;
     final meds = _filteredMeds;
+    final surface = Theme.of(context).colorScheme.surface;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final muted = Theme.of(context).textTheme.bodySmall?.color;
 
     final catalogPane = Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-          child: TextField(
-            controller: _searchCtrl,
-            onChanged: (_) => _load(),
-            decoration: const InputDecoration(hintText: 'Search medicine, generic, rack or barcode…', prefixIcon: Icon(Icons.search)),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  focusNode: _searchFocus,
+                  onChanged: (_) => _load(),
+                  decoration: const InputDecoration(hintText: 'Search medicine, generic, rack or barcode… (F2)', prefixIcon: Icon(Icons.search)),
+                ),
+              ),
+              if (wide) ...[
+                const SizedBox(width: 8),
+                Chip(
+                  label: Text('F2 Search • F4 Hold • F8 Unit • F9 Pay', style: TextStyle(fontSize: 10.5, color: muted)),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ],
           ),
         ),
         SizedBox(
@@ -808,35 +1132,43 @@ class _PosScreenState extends State<PosScreen> {
                     final spb = (m['strips_per_box'] as int?) ?? 1;
                     final mrp = (m['mrp'] as num?)?.toDouble() ?? 0.0;
                     final rack = (m['rack'] ?? '').toString();
+                    final quar = _isQuarantined(m);
+                    final sched = _schedLabel(m);
                     final unitPrice = (ups * spb) > 0 ? mrp / (ups * spb) : 0.0;
-                    final pillColor = stock <= 0 ? AppColors.bad : (reorder > 0 && stock <= reorder ? AppColors.warn : AppColors.ok);
-                    final pillText = stock <= 0 ? 'OUT' : (reorder > 0 && stock <= reorder ? 'LOW • $stock' : '$stock');
+                    final pillColor = quar ? AppColors.bad : (stock <= 0 ? AppColors.bad : (reorder > 0 && stock <= reorder ? AppColors.warn : AppColors.ok));
+                    final pillText = quar ? 'RECALL' : (stock <= 0 ? 'OUT' : (reorder > 0 && stock <= reorder ? 'LOW • $stock' : '$stock'));
 
                     return InkWell(
                       borderRadius: BorderRadius.circular(16),
                       onTap: () => _openPicker(m),
                       child: Container(
                         padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.border)),
+                        decoration: BoxDecoration(
+                          color: isDark ? AppColors.card : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: quar ? AppColors.bad : (isDark ? AppColors.border : const Color(0xFFE2E8F0))),
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
                               height: 60,
                               width: double.infinity,
-                              decoration: BoxDecoration(color: AppColors.field, borderRadius: BorderRadius.circular(12)),
+                              decoration: BoxDecoration(color: isDark ? AppColors.field : const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
                               child: Stack(
                                 children: [
-                                  const Center(child: Icon(Icons.medication_outlined, color: AppColors.accent, size: 28)),
+                                  Center(child: Icon(quar ? Icons.block : Icons.medication_outlined, color: quar ? AppColors.bad : AppColors.accent, size: 28)),
                                   if (rack.isNotEmpty)
                                     Positioned(top: 6, left: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: AppColors.warn.withOpacity(0.16), borderRadius: BorderRadius.circular(6)), child: Text(rack, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: AppColors.warn)))),
+                                  if (sched.isNotEmpty)
+                                    Positioned(bottom: 5, left: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1), decoration: BoxDecoration(color: AppColors.purple.withOpacity(0.22), borderRadius: BorderRadius.circular(6)), child: Text(sched, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppColors.purple)))),
                                   Positioned(top: 6, right: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: pillColor.withOpacity(0.18), borderRadius: BorderRadius.circular(99)), child: Text(pillText, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: pillColor)))),
                                 ],
                               ),
                             ),
                             const SizedBox(height: 8),
                             Text('${m['name']} ${m['strength']}'.trim(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            Text((m['generic_name'] ?? '').toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.white60)),
+                            Text((m['generic_name'] ?? '').toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: muted)),
                             const Spacer(),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
@@ -846,7 +1178,7 @@ class _PosScreenState extends State<PosScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text('Rs. ${unitPrice.toStringAsFixed(2)}/${m['base_unit']}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppColors.accent)),
-                                      Text('Rs. ${mrp.toStringAsFixed(0)}/box', style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                                      Text('Rs. ${mrp.toStringAsFixed(0)}/box', style: TextStyle(fontSize: 10, color: muted)),
                                     ],
                                   ),
                                 ),
@@ -873,7 +1205,11 @@ class _PosScreenState extends State<PosScreen> {
 
     final cartPane = Container(
       margin: wide ? const EdgeInsets.fromLTRB(0, 12, 12, 12) : EdgeInsets.zero,
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(wide ? 18 : 0), border: Border.all(color: AppColors.border)),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(wide ? 18 : 0),
+        border: Border.all(color: isDark ? AppColors.border : const Color(0xFFE2E8F0)),
+      ),
       child: Column(
         children: [
           Padding(
@@ -905,13 +1241,13 @@ class _PosScreenState extends State<PosScreen> {
               ],
             ),
           ),
-          const Divider(height: 1, color: AppColors.border),
+          const Divider(height: 1),
           Expanded(
             child: _cart.isEmpty
-                ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.shopping_bag_outlined, size: 44, color: Colors.white24), SizedBox(height: 8), Text('Your cart is empty', style: TextStyle(color: Colors.white60))]))
+                ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.shopping_bag_outlined, size: 44, color: muted), const SizedBox(height: 8), Text('Your cart is empty', style: TextStyle(color: muted))]))
                 : ListView.separated(
                     itemCount: _cart.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.border),
+                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final c = _cart[i];
                       return Padding(
@@ -919,11 +1255,18 @@ class _PosScreenState extends State<PosScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(children: [Expanded(child: Text('${c.med['name']} ${c.med['strength']}'.trim(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold))), Text('Rs. ${_money.format(c.lineTotal)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.ok))]),
+                            Row(children: [
+                              Expanded(child: Text('${c.med['name']} ${c.med['strength']}'.trim(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold))),
+                              Text('Rs. ${_money.format(c.lineTotal)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.ok)),
+                            ]),
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                Text(c.unitLabel, style: const TextStyle(fontSize: 11.5, color: Colors.white60)),
+                                Text(c.unitLabel, style: TextStyle(fontSize: 11.5, color: muted)),
+                                if (_isControlled(c)) ...[
+                                  const SizedBox(width: 6),
+                                  Text('[${_schedLabel(c.med)}]', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppColors.warn)),
+                                ],
                                 const Spacer(),
                                 IconButton(visualDensity: VisualDensity.compact, onPressed: () => setState(() => c.qty > 1 ? c.qty-- : _cart.removeAt(i)), icon: const Icon(Icons.remove_circle_outline, size: 19, color: AppColors.accent)),
                                 Text('${c.qty}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
@@ -939,36 +1282,41 @@ class _PosScreenState extends State<PosScreen> {
           ),
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.border))),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: isDark ? AppColors.border : const Color(0xFFE2E8F0)))),
             child: Column(
               children: [
-                Row(children: [const Text('Subtotal', style: TextStyle(color: Colors.white60, fontSize: 13)), const Spacer(), Text('Rs. ${_money.format(_subtotal)}', style: const TextStyle(fontWeight: FontWeight.bold))]),
-                const SizedBox(height: 5),
+                TextField(
+                  controller: _buyerCtrl,
+                  decoration: const InputDecoration(isDense: true, hintText: 'Buyer NTN / CNIC (optional FBR)', prefixIcon: Icon(Icons.badge_outlined, size: 18)),
+                ),
+                const SizedBox(height: 6),
+                Row(children: [Text('Subtotal', style: TextStyle(color: muted, fontSize: 13)), const Spacer(), Text('Rs. ${_money.format(_subtotal)}', style: const TextStyle(fontWeight: FontWeight.bold))]),
+                const SizedBox(height: 4),
                 Row(
                   children: [
-                    const Text('Discount', style: TextStyle(color: Colors.white60, fontSize: 13)),
+                    Text('Discount', style: TextStyle(color: muted, fontSize: 13)),
                     const Spacer(),
                     TextButton(onPressed: () => setState(() => _discType = _discType == 'rs' ? 'pct' : 'rs'), child: Text(_discType == 'rs' ? 'Rs' : '%')),
                     SizedBox(width: 82, child: TextField(controller: _discCtrl, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, textAlign: TextAlign.right, decoration: const InputDecoration(isDense: true, hintText: '0'))),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                   decoration: BoxDecoration(color: AppColors.ok.withOpacity(0.1), borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.ok.withOpacity(0.35))),
                   child: Row(children: [const Text('Grand Total', style: TextStyle(fontWeight: FontWeight.bold)), const Spacer(), Text('Rs. ${_money.format(_total)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.ok))]),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Row(
                   children: [
-                    const Text('Paid', style: TextStyle(color: Colors.white60, fontSize: 13)),
+                    Text('Paid', style: TextStyle(color: muted, fontSize: 13)),
                     const SizedBox(width: 8),
                     ActionChip(label: const Text('Exact', style: TextStyle(fontSize: 11, color: AppColors.accent)), onPressed: () => setState(() => _paidCtrl.text = _total.toStringAsFixed(2))),
                     const Spacer(),
                     SizedBox(width: 96, child: TextField(controller: _paidCtrl, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number, textAlign: TextAlign.right, decoration: const InputDecoration(isDense: true, hintText: '0'))),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Row(
                   children: [
                     Expanded(
@@ -1003,7 +1351,7 @@ class _PosScreenState extends State<PosScreen> {
                       child: FilledButton.icon(
                         onPressed: _cart.isEmpty ? null : _checkout,
                         icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Checkout', style: TextStyle(fontWeight: FontWeight.bold)),
+                        label: const Text('Checkout (F9)', style: TextStyle(fontWeight: FontWeight.bold)),
                         style: FilledButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: const Color(0xFF041320), padding: const EdgeInsets.symmetric(vertical: 13), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                       ),
                     ),
@@ -1016,36 +1364,184 @@ class _PosScreenState extends State<PosScreen> {
       ),
     );
 
-    if (wide) {
-      return Row(children: [Expanded(child: catalogPane), SizedBox(width: 395, child: cartPane)]);
-    }
-    return Stack(
-      children: [
-        _showCartMobile ? cartPane : catalogPane,
-        if (!_showCartMobile && _cart.isNotEmpty)
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: FilledButton(
-              onPressed: () => setState(() => _showCartMobile = true),
-              style: FilledButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: const Color(0xFF041320), padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-              child: Row(children: [Text('${_cart.length} item(s) • Rs. ${_money.format(_total)}', style: const TextStyle(fontWeight: FontWeight.bold)), const Spacer(), const Text('View Cart →', style: TextStyle(fontWeight: FontWeight.bold))]),
-            ),
-          ),
-      ],
+    final body = wide
+        ? Row(children: [Expanded(child: catalogPane), SizedBox(width: 395, child: cartPane)])
+        : Stack(
+            children: [
+              _showCartMobile ? cartPane : catalogPane,
+              if (!_showCartMobile && _cart.isNotEmpty)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 12,
+                  child: FilledButton(
+                    onPressed: () => setState(() => _showCartMobile = true),
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: const Color(0xFF041320), padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                    child: Row(children: [Text('${_cart.length} item(s) • Rs. ${_money.format(_total)}', style: const TextStyle(fontWeight: FontWeight.bold)), const Spacer(), const Text('View Cart →', style: TextStyle(fontWeight: FontWeight.bold))]),
+                  ),
+                ),
+            ],
+          );
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f2): () => _searchFocus.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.f4): _holdBill,
+        const SingleActivator(LogicalKeyboardKey.f8): _cycleLastUnit,
+        const SingleActivator(LogicalKeyboardKey.f9): _checkout,
+      },
+      child: Focus(autofocus: true, child: body),
     );
   }
 }
 
 /* ---------------- SETTINGS ---------------- */
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final Future<void> Function() onChanged;
   const SettingsScreen({super.key, required this.onChanged});
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _nameCtrl = TextEditingController();
+  final _addrCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _dlCtrl = TextEditingController();
+  final _dlExpCtrl = TextEditingController();
+  final _footerCtrl = TextEditingController();
+  final _maxDiscCtrl = TextEditingController();
+  String _licType = 'FORM_9_PHARMACY';
+  bool _reqScan = false;
+  bool _refApprove = true;
+  List<Map<String, dynamic>> _staff = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final st = await LocalDb.instance.getStoreSettings();
+    final staff = await LocalDb.instance.getAllStaff();
+    if (!mounted) return;
+    setState(() {
+      _nameCtrl.text = (st['store_name'] ?? SyncService.instance.storeName).toString();
+      _addrCtrl.text = (st['address'] ?? '').toString();
+      _phoneCtrl.text = (st['phone'] ?? '').toString();
+      _dlCtrl.text = (st['drug_license_no'] ?? '').toString();
+      _dlExpCtrl.text = (st['license_expiry'] ?? '').toString();
+      _footerCtrl.text = (st['receipt_footer'] ?? 'Thank you for visiting!').toString();
+      _maxDiscCtrl.text = (st['max_discount'] ?? 10).toString();
+      _licType = (st['license_type'] ?? 'FORM_9_PHARMACY').toString();
+      _reqScan = (st['require_scan'] as int?) == 1;
+      _refApprove = (st['refund_approval'] as int?) == 1;
+      _staff = staff;
+    });
+  }
+
+  Future<void> _saveStore() async {
+    final data = {
+      'store_name': _nameCtrl.text.trim().isEmpty ? 'PharmaPOS' : _nameCtrl.text.trim(),
+      'address': _addrCtrl.text.trim(),
+      'phone': _phoneCtrl.text.trim(),
+      'drug_license_no': _dlCtrl.text.trim(),
+      'license_expiry': _dlExpCtrl.text.trim(),
+      'license_type': _licType,
+      'receipt_footer': _footerCtrl.text.trim(),
+      'max_discount': double.tryParse(_maxDiscCtrl.text) ?? 10,
+      'require_scan': _reqScan ? 1 : 0,
+      'refund_approval': _refApprove ? 1 : 0,
+    };
+    await LocalDb.instance.saveStoreSettings(data);
+    SyncService.instance.updateLocalStoreName(data['store_name'].toString());
+    String? err;
+    if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+      if (data['drug_license_no'].toString().isNotEmpty && data['license_expiry'].toString().isNotEmpty) {
+        err = await SyncService.instance.postDirect('/api/store', data);
+      }
+      await SyncService.instance.postDirect('/api/extras', {
+        'footer': data['receipt_footer'],
+        'max_discount': (data['max_discount'] as double).round(),
+      });
+      await SyncService.instance.postDirect('/api/scan-mode', {'on': _reqScan});
+      await SyncService.instance.postDirect('/api/refund-approval', {'on': _refApprove});
+    }
+    await widget.onChanged();
+    if (mounted) showAppToast(context, err == null ? 'Store settings saved!' : 'Saved locally (sync note: $err)', isError: err != null);
+  }
+
+  Future<void> _editStaff([Map<String, dynamic>? existing]) async {
+    final nameCtrl = TextEditingController(text: (existing?['full_name'] ?? '').toString());
+    final pinCtrl = TextEditingController(text: (existing?['pin'] ?? '').toString());
+    var role = (existing?['role'] ?? 'QUALIFIED_PERSON').toString();
+    var active = existing == null ? true : ((existing['is_active'] as int?) == 1);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(existing == null ? 'Add Staff / Qualified Person' : 'Edit Staff & Approval PIN'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: role,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'QUALIFIED_PERSON', child: Text('Qualified Person (Pharmacist)')),
+                  DropdownMenuItem(value: 'ADMIN', child: Text('Admin / Owner')),
+                  DropdownMenuItem(value: 'CASHIER', child: Text('Cashier')),
+                ],
+                onChanged: (v) => setD(() => role = v ?? 'QUALIFIED_PERSON'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: pinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(labelText: 'Approval PIN (4–6 digits)', helperText: 'Used for Schedule B/D/E dispensing', counterText: ''),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Active'),
+                value: active,
+                onChanged: (v) => setD(() => active = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                await LocalDb.instance.saveLocalStaff(
+                  id: existing?['id'] as int?,
+                  fullName: nameCtrl.text,
+                  role: role,
+                  pin: pinCtrl.text,
+                  active: active,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+                if (mounted) showAppToast(context, 'Staff saved locally.');
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = SyncService.instance;
+    final isDark = AppColors.themeMode.value == ThemeMode.dark;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -1067,18 +1563,115 @@ class SettingsScreen extends StatelessWidget {
                     },
                   ),
                 ),
-              ListTile(leading: const Icon(Icons.person_outline), title: const Text('Signed in as'), subtitle: Text('${s.fullName.isNotEmpty ? s.fullName : s.username} (${s.username})')),
+              ListTile(leading: const Icon(Icons.person_outline), title: const Text('Signed in as'), subtitle: Text('${s.fullName.isNotEmpty ? s.fullName : s.username} (${s.role})')),
               ListTile(leading: const Icon(Icons.cloud_outlined), title: const Text('Server URL'), subtitle: Text(s.offlineDemo ? 'Offline Demo Mode (no server)' : s.serverUrl)),
               ListTile(leading: const Icon(Icons.schedule), title: const Text('Last Sync'), subtitle: Text(s.lastSyncAt ?? 'Never')),
-              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v2.0.0 — Full Offline Suite')),
+              SwitchListTile(
+                secondary: Icon(isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
+                title: const Text('Dark Mode'),
+                value: isDark,
+                onChanged: (v) {
+                  AppColors.themeMode.value = v ? ThemeMode.dark : ThemeMode.light;
+                  setState(() {});
+                },
+              ),
+              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v3.0.0 — Complete PC & Android Suite')),
             ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Store Details & Drug License', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                const SizedBox(height: 10),
+                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Pharmacy / Store Name')),
+                const SizedBox(height: 8),
+                TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'Address')),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'Phone'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: TextField(controller: _dlCtrl, decoration: const InputDecoration(labelText: 'Drug License #'))),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: ['FORM_9_PHARMACY', 'FORM_10_MEDICAL_STORE'].contains(_licType) ? _licType : 'FORM_9_PHARMACY',
+                      decoration: const InputDecoration(labelText: 'License Type'),
+                      items: const [
+                        DropdownMenuItem(value: 'FORM_9_PHARMACY', child: Text('Form 9 (Pharmacy)')),
+                        DropdownMenuItem(value: 'FORM_10_MEDICAL_STORE', child: Text('Form 10 (Medical Store)')),
+                      ],
+                      onChanged: (v) => setState(() => _licType = v ?? 'FORM_9_PHARMACY'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: TextField(controller: _dlExpCtrl, decoration: const InputDecoration(labelText: 'License Expiry', hintText: 'YYYY-MM-DD'))),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: TextField(controller: _maxDiscCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max Discount %'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: TextField(controller: _footerCtrl, decoration: const InputDecoration(labelText: 'Receipt Footer'))),
+                ]),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Require Barcode Scan'), value: _reqScan, onChanged: (v) => setState(() => _reqScan = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Require PIN for Refunds'), value: _refApprove, onChanged: (v) => setState(() => _refApprove = v)),
+                const SizedBox(height: 6),
+                FilledButton.icon(onPressed: _saveStore, icon: const Icon(Icons.save_outlined), label: const Text('Save Store Settings')),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  const Expanded(child: Text('Staff & Qualified Person PINs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
+                  FilledButton.icon(onPressed: () => _editStaff(), icon: const Icon(Icons.person_add, size: 16), label: const Text('Add')),
+                ]),
+                const SizedBox(height: 6),
+                if (_staff.isEmpty)
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Text('No local staff yet. Add a Qualified Person or Admin with a 4–6 digit PIN to approve controlled sales.'))
+                else
+                  for (final u in _staff)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(child: Text((u['full_name'] ?? 'U').toString().substring(0, 1).toUpperCase())),
+                      title: Text(u['full_name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text('${u['role']} • PIN: ${(u['pin'] ?? '').toString().isEmpty ? 'Not set' : '••••'}'),
+                      trailing: IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _editStaff(u)),
+                    ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
           onPressed: () async {
+            final json = await LocalDb.instance.exportFullBackupJson();
+            final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
+            final path = await ExportUtil.saveFile('pharmapos-backup-$stamp.json', json);
+            if (context.mounted) showAppToast(context, 'JSON backup saved: $path');
+          },
+          icon: const Icon(Icons.backup_outlined),
+          label: const Text('Export Full JSON Backup'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () async {
             await LocalDb.instance.seedDemoCatalog();
-            await onChanged();
+            await _load();
+            await widget.onChanged();
             if (context.mounted) showAppToast(context, 'Sample demo catalog loaded into SQLite.');
           },
           icon: const Icon(Icons.dataset_outlined),
@@ -1088,7 +1681,7 @@ class SettingsScreen extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: () async {
             await LocalDb.instance.clearSyncedHistory();
-            await onChanged();
+            await widget.onChanged();
             if (context.mounted) showAppToast(context, 'Cleared synced history logs.');
           },
           icon: const Icon(Icons.cleaning_services_outlined),

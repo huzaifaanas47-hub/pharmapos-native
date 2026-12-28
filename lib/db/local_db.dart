@@ -25,17 +25,12 @@ class LocalDb {
       final path = p.join(dir.path, 'pharmapos_offline.db');
       return databaseFactoryFfi.openDatabase(
         path,
-        options: OpenDatabaseOptions(version: 2, onCreate: _onCreate, onUpgrade: _onUpgrade),
+        options: OpenDatabaseOptions(version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade),
       );
     }
     final dir = await sqflite.getDatabasesPath();
     final path = p.join(dir, 'pharmapos_offline.db');
-    return sqflite.openDatabase(
-      path,
-      version: 2,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
-    );
+    return sqflite.openDatabase(path, version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade);
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -66,6 +61,8 @@ class LocalDb {
         is_schedule_g INTEGER NOT NULL DEFAULT 0,
         requires_cold_chain INTEGER NOT NULL DEFAULT 0,
         needs_rx INTEGER NOT NULL DEFAULT 0,
+        is_quarantined INTEGER NOT NULL DEFAULT 0,
+        recall_ref TEXT NOT NULL DEFAULT '',
         sync_status TEXT NOT NULL DEFAULT 'SYNCED'
       )
     ''');
@@ -80,6 +77,7 @@ class LocalDb {
         discount REAL NOT NULL DEFAULT 0,
         payment_method TEXT NOT NULL DEFAULT 'CASH',
         customer_name TEXT NOT NULL DEFAULT 'Walk-in Customer',
+        buyer_ntn_cnic TEXT NOT NULL DEFAULT '',
         payload TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         server_ref TEXT,
@@ -87,8 +85,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
-    await _createV2Tables(db);
 
     await db.execute('''
       CREATE TABLE temperature_logs (
@@ -103,16 +99,19 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
+
+    await _createV2Tables(db);
+    await _createV3Tables(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldV, int newV) async {
-    if (oldV < 2) {
-      Future<void> addCol(String table, String col, String def) async {
-        try {
-          await db.execute('ALTER TABLE $table ADD COLUMN $col $def');
-        } catch (_) {}
-      }
+    Future<void> addCol(String table, String col, String def) async {
+      try {
+        await db.execute('ALTER TABLE $table ADD COLUMN $col $def');
+      } catch (_) {}
+    }
 
+    if (oldV < 2) {
       await addCol('medicines', 'manufacturer', "TEXT NOT NULL DEFAULT ''");
       await addCol('medicines', 'dosage_form', "TEXT NOT NULL DEFAULT 'Tablet'");
       await addCol('medicines', 'drap_reg_no', "TEXT NOT NULL DEFAULT ''");
@@ -120,14 +119,17 @@ class LocalDb {
       await addCol('medicines', 'tax_rate', 'REAL NOT NULL DEFAULT 0');
       await addCol('medicines', 'requires_cold_chain', 'INTEGER NOT NULL DEFAULT 0');
       await addCol('medicines', 'sync_status', "TEXT NOT NULL DEFAULT 'SYNCED'");
-
       await addCol('sync_queue', 'discount', 'REAL NOT NULL DEFAULT 0');
       await addCol('sync_queue', 'payment_method', "TEXT NOT NULL DEFAULT 'CASH'");
       await addCol('sync_queue', 'customer_name', "TEXT NOT NULL DEFAULT 'Walk-in Customer'");
-
       await addCol('temperature_logs', 'is_excursion', 'INTEGER NOT NULL DEFAULT 0');
-
       await _createV2Tables(db);
+    }
+    if (oldV < 3) {
+      await addCol('medicines', 'is_quarantined', 'INTEGER NOT NULL DEFAULT 0');
+      await addCol('medicines', 'recall_ref', "TEXT NOT NULL DEFAULT ''");
+      await addCol('sync_queue', 'buyer_ntn_cnic', "TEXT NOT NULL DEFAULT ''");
+      await _createV3Tables(db);
     }
   }
 
@@ -144,7 +146,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,7 +157,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS customer_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,7 +166,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS expenses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,7 +176,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS receiving_queue (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,7 +190,6 @@ class LocalDb {
         created_at TEXT NOT NULL
       )
     ''');
-
     await db.execute('''
       CREATE TABLE IF NOT EXISTS returns_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -209,11 +206,196 @@ class LocalDb {
     ''');
   }
 
-  /* ---------------- MEDICINES ---------------- */
+  Future<void> _createV3Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER,
+        name TEXT NOT NULL,
+        drug_license_no TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS controlled_register (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_type TEXT NOT NULL DEFAULT 'SALE',
+        invoice_ref TEXT NOT NULL DEFAULT '',
+        schedules TEXT NOT NULL DEFAULT '',
+        doctor_name TEXT NOT NULL DEFAULT '',
+        doctor_pmdc TEXT NOT NULL DEFAULT '',
+        patient_name TEXT NOT NULL DEFAULT '',
+        patient_contact TEXT NOT NULL DEFAULT '',
+        medicine_name TEXT NOT NULL,
+        manufacturer TEXT NOT NULL DEFAULT '',
+        batch_no TEXT NOT NULL DEFAULT '',
+        qty_label TEXT NOT NULL,
+        balance_after INTEGER NOT NULL DEFAULT 0,
+        approved_by TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS staff_users (
+        id INTEGER PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'QUALIFIED_PERSON',
+        pin TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_adjustments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        medicine_id INTEGER NOT NULL,
+        medicine_name TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        old_qty INTEGER NOT NULL,
+        new_qty INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        approved_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS store_settings (
+        id INTEGER PRIMARY KEY,
+        store_name TEXT NOT NULL DEFAULT 'PharmaPOS',
+        address TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        drug_license_no TEXT NOT NULL DEFAULT '',
+        license_expiry TEXT NOT NULL DEFAULT '',
+        license_type TEXT NOT NULL DEFAULT 'FORM_9_PHARMACY',
+        receipt_footer TEXT NOT NULL DEFAULT 'Thank you for visiting!',
+        max_discount REAL NOT NULL DEFAULT 10,
+        require_scan INTEGER NOT NULL DEFAULT 0,
+        refund_approval INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+    await db.rawInsert("INSERT OR IGNORE INTO store_settings (id, store_name) VALUES (1, 'PharmaPOS')");
+  }
+
+  /* ---------------- STORE SETTINGS ---------------- */
+  Future<Map<String, dynamic>> getStoreSettings() async {
+    final d = await db;
+    final rows = await d.query('store_settings', where: 'id = 1', limit: 1);
+    if (rows.isNotEmpty) return rows.first;
+    return {'id': 1, 'store_name': 'PharmaPOS', 'address': '', 'phone': '', 'drug_license_no': '', 'license_expiry': '', 'license_type': 'FORM_9_PHARMACY', 'receipt_footer': 'Thank you for visiting!', 'max_discount': 10.0, 'require_scan': 0, 'refund_approval': 1};
+  }
+
+  Future<void> saveStoreSettings(Map<String, dynamic> s) async {
+    final d = await db;
+    await d.insert(
+      'store_settings',
+      {
+        'id': 1,
+        'store_name': (s['store_name'] ?? 'PharmaPOS').toString(),
+        'address': (s['address'] ?? '').toString(),
+        'phone': (s['phone'] ?? '').toString(),
+        'drug_license_no': (s['drug_license_no'] ?? '').toString(),
+        'license_expiry': (s['license_expiry'] ?? '').toString(),
+        'license_type': (s['license_type'] ?? 'FORM_9_PHARMACY').toString(),
+        'receipt_footer': (s['receipt_footer'] ?? 'Thank you for visiting!').toString(),
+        'max_discount': _asDouble(s['max_discount'], 10),
+        'require_scan': _asBoolInt(s['require_scan']),
+        'refund_approval': _asBoolInt(s['refund_approval']),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /* ---------------- STAFF / QUALIFIED PERSONS ---------------- */
+  Future<void> replaceQualifiedPersons(List<Map<String, dynamic>> qps) async {
+    final d = await db;
+    for (final q in qps) {
+      await d.insert(
+        'staff_users',
+        {
+          'id': _asInt(q['id']),
+          'full_name': (q['full_name'] ?? '').toString(),
+          'role': (q['role'] ?? 'QUALIFIED_PERSON').toString(),
+          'is_active': 1,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      await d.update(
+        'staff_users',
+        {'full_name': (q['full_name'] ?? '').toString(), 'role': (q['role'] ?? 'QUALIFIED_PERSON').toString(), 'is_active': 1},
+        where: 'id = ?',
+        whereArgs: [_asInt(q['id'])],
+      );
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getQualifiedPersons() async {
+    final d = await db;
+    return d.query('staff_users', where: "is_active = 1 AND role IN ('QUALIFIED_PERSON','ADMIN')", orderBy: 'full_name ASC');
+  }
+
+  Future<List<Map<String, dynamic>>> getAllStaff() async {
+    final d = await db;
+    return d.query('staff_users', orderBy: 'full_name ASC');
+  }
+
+  Future<void> saveLocalStaff({int? id, required String fullName, required String role, required String pin, bool active = true}) async {
+    final d = await db;
+    var uid = id;
+    if (uid == null) {
+      final r = await d.rawQuery('SELECT MIN(id) AS m FROM staff_users');
+      final minId = _asInt(r.first['m']);
+      uid = minId < 0 ? minId - 1 : -1;
+    }
+    await d.insert(
+      'staff_users',
+      {'id': uid, 'full_name': fullName.trim(), 'role': role, 'pin': pin.trim(), 'is_active': active ? 1 : 0},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /* ---------------- SUPPLIERS ---------------- */
+  Future<void> replaceSuppliers(List<Map<String, dynamic>> list) async {
+    final d = await db;
+    for (final s in list) {
+      final sid = _asInt(s['id']);
+      final exist = await d.query('suppliers', where: 'server_id = ?', whereArgs: [sid], limit: 1);
+      final row = {
+        'server_id': sid,
+        'name': (s['name'] ?? '').toString(),
+        'drug_license_no': (s['drug_license_no'] ?? '').toString(),
+        'phone': (s['phone'] ?? '').toString(),
+        'address': (s['address'] ?? '').toString(),
+        'created_at': DateTime.now().toIso8601String(),
+      };
+      if (exist.isEmpty) {
+        await d.insert('suppliers', row);
+      } else {
+        await d.update('suppliers', row, where: 'id = ?', whereArgs: [exist.first['id']]);
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getSuppliers() async {
+    final d = await db;
+    return d.query('suppliers', orderBy: 'name ASC');
+  }
+
+  Future<int> saveSupplier({int? id, required String name, String license = '', String phone = '', String address = ''}) async {
+    final d = await db;
+    final row = {'name': name.trim(), 'drug_license_no': license.trim(), 'phone': phone.trim(), 'address': address.trim(), 'created_at': DateTime.now().toIso8601String()};
+    if (id != null) {
+      await d.update('suppliers', row, where: 'id = ?', whereArgs: [id]);
+      return id;
+    }
+    return d.insert('suppliers', row);
+  }
+
+  /* ---------------- MEDICINES & QUARANTINE ---------------- */
   Future<void> replaceMedicines(List<Map<String, dynamic>> items) async {
     final d = await db;
     await d.transaction((txn) async {
-      // Preserve locally created medicines that have not synced yet.
       await txn.delete('medicines', where: "sync_status = 'SYNCED'");
       final batch = txn.batch();
       for (final m in items) {
@@ -254,21 +436,14 @@ class LocalDb {
     });
   }
 
-  Future<int> saveLocalMedicine({
-    int? existingId,
-    required Map<String, dynamic> med,
-    required String clientUuid,
-    required Map<String, dynamic> apiPayload,
-  }) async {
+  Future<int> saveLocalMedicine({int? existingId, required Map<String, dynamic> med, required String clientUuid, required Map<String, dynamic> apiPayload}) async {
     final d = await db;
     var localId = existingId;
     if (localId == null) {
-      // Negative IDs keep unsynced offline products from colliding with server IDs.
       final res = await d.rawQuery('SELECT MIN(id) AS m FROM medicines');
-      final minId = _asInt(res.first['m'], 0);
+      final minId = _asInt(res.first['m']);
       localId = minId < 0 ? minId - 1 : -1;
     }
-
     await d.insert(
       'medicines',
       {
@@ -301,7 +476,6 @@ class LocalDb {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-
     await d.insert(
       'pending_medicines',
       {
@@ -317,17 +491,53 @@ class LocalDb {
     return localId;
   }
 
+  Future<void> deleteLocalMedicine(int id) async {
+    final d = await db;
+    await d.delete('medicines', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> adjustStock({
+    required int medicineId,
+    required String medicineName,
+    required String mode,
+    required int oldQty,
+    required int newQty,
+    required String reason,
+    String approvedBy = '',
+  }) async {
+    final d = await db;
+    await d.update('medicines', {'stock': newQty < 0 ? 0 : newQty}, where: 'id = ?', whereArgs: [medicineId]);
+    await d.insert('stock_adjustments', {
+      'medicine_id': medicineId,
+      'medicine_name': medicineName,
+      'mode': mode,
+      'old_qty': oldQty,
+      'new_qty': newQty < 0 ? 0 : newQty,
+      'reason': reason,
+      'approved_by': approvedBy,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> getStockAdjustments() async {
+    final d = await db;
+    return d.query('stock_adjustments', orderBy: 'id DESC', limit: 100);
+  }
+
+  Future<void> setQuarantine(int medicineId, bool quarantined, String ref) async {
+    final d = await db;
+    await d.update('medicines', {'is_quarantined': quarantined ? 1 : 0, 'recall_ref': ref}, where: 'id = ?', whereArgs: [medicineId]);
+  }
+
   Future<List<Map<String, dynamic>>> getMedicines({String query = ''}) async {
     final d = await db;
     final q = query.trim();
-    if (q.isEmpty) {
-      return d.query('medicines', orderBy: 'name ASC');
-    }
+    if (q.isEmpty) return d.query('medicines', orderBy: 'name ASC');
     final like = '%$q%';
     return d.query(
       'medicines',
-      where: 'name LIKE ? OR generic_name LIKE ? OR strength LIKE ? OR gtin LIKE ? OR rack LIKE ? OR fefo_batch LIKE ?',
-      whereArgs: [like, like, like, like, like, like],
+      where: 'name LIKE ? OR generic_name LIKE ? OR strength LIKE ? OR gtin LIKE ? OR rack LIKE ? OR fefo_batch LIKE ? OR manufacturer LIKE ?',
+      whereArgs: [like, like, like, like, like, like, like],
       orderBy: 'name ASC',
     );
   }
@@ -353,49 +563,54 @@ class LocalDb {
     await d.update('pending_medicines', {'status': 'ERROR', 'error_msg': err}, where: 'client_uuid = ?', whereArgs: [uuid]);
   }
 
-  Future<void> seedDemoCatalog() async {
-    await replaceMedicines([
-      {
-        'id': 1, 'name': 'Panadol Extended', 'strength': '665mg', 'generic_name': 'Paracetamol',
-        'manufacturer': 'GSK', 'dosage_form': 'Tablet', 'rack': 'A-1', 'gtin': '08964000010011',
-        'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 2, 'mrp': 1530.10, 'cost': 1280.00,
-        'stock': 40, 'reorder_level': 15, 'fefo_batch': 'PND-2601', 'fefo_expiry': '2028-06-30',
-      },
-      {
-        'id': 2, 'name': 'Glucophage XR', 'strength': '500mg', 'generic_name': 'Metformin Hydrochloride',
-        'manufacturer': 'Merck', 'dosage_form': 'Tablet', 'rack': 'B-2', 'gtin': '08964000010028',
-        'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 3, 'mrp': 450.00, 'cost': 365.00,
-        'stock': 35, 'reorder_level': 15, 'fefo_batch': 'GLU-2604', 'fefo_expiry': '2027-12-31',
-      },
-      {
-        'id': 3, 'name': 'Rigix Tab', 'strength': '10mg', 'generic_name': 'Cetirizine',
-        'manufacturer': 'AGP', 'dosage_form': 'Tablet', 'rack': 'A-3', 'gtin': '08964000010035',
-        'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 1, 'mrp': 220.00, 'cost': 180.00,
-        'stock': 8, 'reorder_level': 12, 'fefo_batch': 'RGX-2608', 'fefo_expiry': '2027-02-28', 'is_schedule_b': 1,
-      },
-      {
-        'id': 4, 'name': 'Xobix', 'strength': '7.5mg', 'generic_name': 'Meloxicam',
-        'manufacturer': 'Hilton', 'dosage_form': 'Tablet', 'rack': 'A-1', 'gtin': '08964000010042',
-        'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 2, 'mrp': 397.00, 'cost': 320.00,
-        'stock': 19, 'reorder_level': 10, 'fefo_batch': 'XBX-2511', 'fefo_expiry': '2028-02-28',
-      },
-      {
-        'id': 5, 'name': 'Hand Sanitizer', 'strength': '60ml', 'generic_name': 'Antiseptic Gel',
-        'manufacturer': 'General', 'dosage_form': 'Sanitizer', 'rack': 'A-2', 'gtin': '08964000010059',
-        'base_unit': 'Piece', 'units_per_strip': 1, 'strips_per_box': 1, 'mrp': 150.00, 'cost': 105.00,
-        'stock': 3, 'reorder_level': 10, 'fefo_batch': 'HS-2602', 'fefo_expiry': '2028-11-30',
-      },
-      {
-        'id': 6, 'name': 'Insulin Mixtard', 'strength': '100IU', 'generic_name': 'Human Insulin',
-        'manufacturer': 'Novo Nordisk', 'dosage_form': 'Injection', 'rack': 'F-1', 'gtin': '08964000010066',
-        'base_unit': 'Vial', 'units_per_strip': 1, 'strips_per_box': 1, 'mrp': 980.00, 'cost': 840.00,
-        'stock': 6, 'reorder_level': 4, 'fefo_batch': 'INS-2610', 'fefo_expiry': '2027-03-15',
-        'requires_cold_chain': 1, 'needs_rx': 1,
-      },
-    ]);
+  /* ---------------- CONTROLLED DRUG REGISTER ---------------- */
+  Future<void> logControlledEntry(Map<String, dynamic> row) async {
+    final d = await db;
+    await d.insert('controlled_register', {
+      'entry_type': (row['entry_type'] ?? 'SALE').toString(),
+      'invoice_ref': (row['invoice_ref'] ?? '').toString(),
+      'schedules': (row['schedules'] ?? '').toString(),
+      'doctor_name': (row['doctor_name'] ?? '').toString(),
+      'doctor_pmdc': (row['doctor_pmdc'] ?? '').toString(),
+      'patient_name': (row['patient_name'] ?? '').toString(),
+      'patient_contact': (row['patient_contact'] ?? '').toString(),
+      'medicine_name': (row['medicine_name'] ?? '').toString(),
+      'manufacturer': (row['manufacturer'] ?? '').toString(),
+      'batch_no': (row['batch_no'] ?? '').toString(),
+      'qty_label': (row['qty_label'] ?? '').toString(),
+      'balance_after': _asInt(row['balance_after']),
+      'approved_by': (row['approved_by'] ?? '').toString(),
+      'note': (row['note'] ?? '').toString(),
+      'created_at': DateTime.now().toIso8601String(),
+    });
   }
 
-  /* ---------------- SALES / INVOICES ---------------- */
+  Future<List<Map<String, dynamic>>> getControlledRegister({String query = ''}) async {
+    final d = await db;
+    if (query.trim().isEmpty) return d.query('controlled_register', orderBy: 'id DESC', limit: 200);
+    final like = '%${query.trim()}%';
+    return d.query(
+      'controlled_register',
+      where: 'medicine_name LIKE ? OR patient_name LIKE ? OR doctor_name LIKE ? OR batch_no LIKE ?',
+      whereArgs: [like, like, like, like],
+      orderBy: 'id DESC',
+    );
+  }
+
+  Future<void> seedDemoCatalog() async {
+    await replaceMedicines([
+      {'id': 1, 'name': 'Panadol Extended', 'strength': '665mg', 'generic_name': 'Paracetamol', 'manufacturer': 'GSK', 'dosage_form': 'Tablet', 'rack': 'A-1', 'gtin': '08964000010011', 'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 2, 'mrp': 1530.10, 'cost': 1280.00, 'stock': 40, 'reorder_level': 15, 'fefo_batch': 'PND-2601', 'fefo_expiry': '2028-06-30'},
+      {'id': 2, 'name': 'Glucophage XR', 'strength': '500mg', 'generic_name': 'Metformin Hydrochloride', 'manufacturer': 'Merck', 'dosage_form': 'Tablet', 'rack': 'B-2', 'gtin': '08964000010028', 'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 3, 'mrp': 450.00, 'cost': 365.00, 'stock': 35, 'reorder_level': 15, 'fefo_batch': 'GLU-2604', 'fefo_expiry': '2027-12-31'},
+      {'id': 3, 'name': 'Rigix Tab', 'strength': '10mg', 'generic_name': 'Cetirizine', 'manufacturer': 'AGP', 'dosage_form': 'Tablet', 'rack': 'A-3', 'gtin': '08964000010035', 'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 1, 'mrp': 220.00, 'cost': 180.00, 'stock': 8, 'reorder_level': 12, 'fefo_batch': 'RGX-2608', 'fefo_expiry': '2027-02-28', 'is_schedule_b': 1},
+      {'id': 4, 'name': 'Xobix', 'strength': '7.5mg', 'generic_name': 'Meloxicam', 'manufacturer': 'Hilton', 'dosage_form': 'Tablet', 'rack': 'A-1', 'gtin': '08964000010042', 'base_unit': 'Tablet', 'units_per_strip': 10, 'strips_per_box': 2, 'mrp': 397.00, 'cost': 320.00, 'stock': 19, 'reorder_level': 10, 'fefo_batch': 'XBX-2511', 'fefo_expiry': '2028-02-28'},
+      {'id': 5, 'name': 'Hand Sanitizer', 'strength': '60ml', 'generic_name': 'Antiseptic Gel', 'manufacturer': 'General', 'dosage_form': 'Sanitizer', 'rack': 'A-2', 'gtin': '08964000010059', 'base_unit': 'Piece', 'units_per_strip': 1, 'strips_per_box': 1, 'mrp': 150.00, 'cost': 105.00, 'stock': 3, 'reorder_level': 10, 'fefo_batch': 'HS-2602', 'fefo_expiry': '2028-11-30'},
+      {'id': 6, 'name': 'Insulin Mixtard', 'strength': '100IU', 'generic_name': 'Human Insulin', 'manufacturer': 'Novo Nordisk', 'dosage_form': 'Injection', 'rack': 'F-1', 'gtin': '08964000010066', 'base_unit': 'Vial', 'units_per_strip': 1, 'strips_per_box': 1, 'mrp': 980.00, 'cost': 840.00, 'stock': 6, 'reorder_level': 4, 'fefo_batch': 'INS-2610', 'fefo_expiry': '2027-03-15', 'requires_cold_chain': 1, 'needs_rx': 1},
+    ]);
+    await saveLocalStaff(id: 1, fullName: 'Demo Pharmacist', role: 'QUALIFIED_PERSON', pin: '1234');
+    await saveSupplier(name: 'Allied Distributors', license: 'DL-45210', phone: '0300-1234567', address: 'Lahore');
+  }
+
+  /* ---------------- SALES / RETURNS ---------------- */
   Future<void> queueSale({
     required String clientUuid,
     required String summary,
@@ -403,6 +618,7 @@ class LocalDb {
     required double discount,
     required String paymentMethod,
     required String customerName,
+    String buyerNtn = '',
     required Map<String, dynamic> payload,
   }) async {
     final d = await db;
@@ -414,6 +630,7 @@ class LocalDb {
       'discount': discount,
       'payment_method': paymentMethod,
       'customer_name': customerName,
+      'buyer_ntn_cnic': buyerNtn,
       'payload': jsonEncode(payload),
       'status': 'PENDING',
       'created_at': DateTime.now().toIso8601String(),
@@ -426,9 +643,7 @@ class LocalDb {
       for (final item in items) {
         final id = _asInt(item['medicine_id']);
         final baseQty = _asInt(item['base_qty']);
-        if (baseQty > 0) {
-          await txn.rawUpdate('UPDATE medicines SET stock = MAX(0, stock - ?) WHERE id = ?', [baseQty, id]);
-        }
+        if (baseQty > 0) await txn.rawUpdate('UPDATE medicines SET stock = MAX(0, stock - ?) WHERE id = ?', [baseQty, id]);
       }
     });
   }
@@ -441,9 +656,7 @@ class LocalDb {
     if (mrp != null && mrp > 0) updates['mrp'] = mrp;
     if (cost != null && cost > 0) updates['cost'] = cost;
     await d.rawUpdate('UPDATE medicines SET stock = stock + ? WHERE id = ?', [baseQty, medId]);
-    if (updates.isNotEmpty) {
-      await d.update('medicines', updates, where: 'id = ?', whereArgs: [medId]);
-    }
+    if (updates.isNotEmpty) await d.update('medicines', updates, where: 'id = ?', whereArgs: [medId]);
   }
 
   Future<List<Map<String, dynamic>>> getQueue({String? status}) async {
@@ -462,7 +675,6 @@ class LocalDb {
     await d.update('sync_queue', {'status': 'ERROR', 'error_msg': err}, where: 'client_uuid = ?', whereArgs: [uuid]);
   }
 
-  /* ---------------- RETURNS ---------------- */
   Future<void> recordReturn({
     required String saleUuid,
     required String invoiceRef,
@@ -485,17 +697,33 @@ class LocalDb {
       'restock': restock ? 1 : 0,
       'created_at': DateTime.now().toIso8601String(),
     });
-    if (restock && qtyBase > 0) {
-      await d.rawUpdate('UPDATE medicines SET stock = stock + ? WHERE id = ?', [qtyBase, medicineId]);
-    }
+    if (restock && qtyBase > 0) await d.rawUpdate('UPDATE medicines SET stock = stock + ? WHERE id = ?', [qtyBase, medicineId]);
   }
 
   Future<List<Map<String, dynamic>>> getReturns() async {
     final d = await db;
-    return d.query('returns_log', orderBy: 'id DESC', limit: 100);
+    return d.query('returns_log', orderBy: 'id DESC', limit: 200);
   }
 
   /* ---------------- CUSTOMERS & UDHAR ---------------- */
+  Future<void> mergeServerCustomers(List<Map<String, dynamic>> list) async {
+    final d = await db;
+    for (final c in list) {
+      final sid = _asInt(c['id']);
+      final exist = await d.query('customers', where: 'server_id = ?', whereArgs: [sid], limit: 1);
+      if (exist.isEmpty) {
+        await d.insert('customers', {
+          'server_id': sid,
+          'name': (c['name'] ?? '').toString(),
+          'phone': (c['phone'] ?? '').toString(),
+          'balance': _asDouble(c['balance']),
+          'sync_status': 'SYNCED',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      }
+    }
+  }
+
   Future<int> addCustomer({required String name, String phone = '', double opening = 0}) async {
     final d = await db;
     final id = await d.insert('customers', {
@@ -506,32 +734,20 @@ class LocalDb {
       'created_at': DateTime.now().toIso8601String(),
     });
     if (opening > 0) {
-      await d.insert('customer_ledger', {
-        'customer_id': id,
-        'amount': opening,
-        'note': 'Opening balance',
-        'created_at': DateTime.now().toIso8601String(),
-      });
+      await d.insert('customer_ledger', {'customer_id': id, 'amount': opening, 'note': 'Opening balance', 'created_at': DateTime.now().toIso8601String()});
     }
     return id;
   }
 
   Future<void> addLedgerEntry({required int customerId, required double amount, required String note}) async {
     final d = await db;
-    await d.insert('customer_ledger', {
-      'customer_id': customerId,
-      'amount': amount,
-      'note': note.trim(),
-      'created_at': DateTime.now().toIso8601String(),
-    });
+    await d.insert('customer_ledger', {'customer_id': customerId, 'amount': amount, 'note': note.trim(), 'created_at': DateTime.now().toIso8601String()});
     await d.rawUpdate('UPDATE customers SET balance = balance + ? WHERE id = ?', [amount, customerId]);
   }
 
   Future<List<Map<String, dynamic>>> getCustomers({String? syncStatus}) async {
     final d = await db;
-    if (syncStatus != null) {
-      return d.query('customers', where: 'sync_status = ?', whereArgs: [syncStatus], orderBy: 'id ASC');
-    }
+    if (syncStatus != null) return d.query('customers', where: 'sync_status = ?', whereArgs: [syncStatus], orderBy: 'id ASC');
     return d.query('customers', orderBy: 'balance DESC, name ASC');
   }
 
@@ -545,16 +761,10 @@ class LocalDb {
     await d.update('customers', {'server_id': serverId, 'sync_status': 'SYNCED'}, where: 'id = ?', whereArgs: [localId]);
   }
 
-  /* ---------------- EXPENSES ---------------- */
+  /* ---------------- EXPENSES & RECEIVING ---------------- */
   Future<void> addExpense({required String category, required double amount, required String spentOn, required String note}) async {
     final d = await db;
-    await d.insert('expenses', {
-      'category': category,
-      'amount': amount,
-      'spent_on': spentOn,
-      'note': note.trim(),
-      'created_at': DateTime.now().toIso8601String(),
-    });
+    await d.insert('expenses', {'category': category, 'amount': amount, 'spent_on': spentOn, 'note': note.trim(), 'created_at': DateTime.now().toIso8601String()});
   }
 
   Future<void> deleteExpense(int id) async {
@@ -564,10 +774,9 @@ class LocalDb {
 
   Future<List<Map<String, dynamic>>> getExpenses() async {
     final d = await db;
-    return d.query('expenses', orderBy: 'spent_on DESC, id DESC', limit: 100);
+    return d.query('expenses', orderBy: 'spent_on DESC, id DESC', limit: 200);
   }
 
-  /* ---------------- STOCK RECEIVING ---------------- */
   Future<void> queueReceiving({
     required String clientUuid,
     required String supplierName,
@@ -606,12 +815,7 @@ class LocalDb {
   }
 
   /* ---------------- COLD CHAIN ---------------- */
-  Future<void> addTemperature({
-    required String clientUuid,
-    required String zone,
-    required double readingC,
-    required String note,
-  }) async {
+  Future<void> addTemperature({required String clientUuid, required String zone, required double readingC, required String note}) async {
     final excursion = zone == 'FRIDGE' ? (readingC < 2 || readingC > 8) : (readingC < 15 || readingC > 30);
     final d = await db;
     await d.insert('temperature_logs', {
@@ -627,7 +831,7 @@ class LocalDb {
 
   Future<List<Map<String, dynamic>>> getTemperatureLogs({String? status}) async {
     final d = await db;
-    if (status == null) return d.query('temperature_logs', orderBy: 'id DESC', limit: 100);
+    if (status == null) return d.query('temperature_logs', orderBy: 'id DESC', limit: 200);
     return d.query('temperature_logs', where: 'status = ?', whereArgs: [status], orderBy: 'id ASC');
   }
 
@@ -641,7 +845,81 @@ class LocalDb {
     await d.update('temperature_logs', {'status': 'ERROR', 'error_msg': err}, where: 'client_uuid = ?', whereArgs: [uuid]);
   }
 
-  /* ---------------- COUNTS & DASHBOARD STATS ---------------- */
+  /* ---------------- REPORTS & BACKUP ---------------- */
+  Future<Map<String, dynamic>> profitReport(String monthPrefix) async {
+    final d = await db;
+    final sales = await d.query('sync_queue');
+    final meds = {for (final m in await d.query('medicines')) _asInt(m['id']): m};
+    var totalSales = 0.0;
+    var estCost = 0.0;
+    final byCompany = <String, double>{};
+    final byPayment = <String, double>{};
+    final topMeds = <String, double>{};
+
+    for (final s in sales) {
+      if (!s['created_at'].toString().startsWith(monthPrefix)) continue;
+      final tot = _asDouble(s['total']);
+      totalSales += tot;
+      final pm = (s['payment_method'] ?? 'CASH').toString();
+      byPayment[pm] = (byPayment[pm] ?? 0) + tot;
+      try {
+        final p = jsonDecode(s['payload'].toString()) as Map<String, dynamic>;
+        for (final raw in (p['items'] as List? ?? [])) {
+          final it = raw as Map<String, dynamic>;
+          final mid = _asInt(it['medicine_id']);
+          final m = meds[mid];
+          final baseQty = _asInt(it['base_qty'], 1);
+          final ups = _asInt(m?['units_per_strip'], 1);
+          final spb = _asInt(m?['strips_per_box'], 1);
+          final unitCost = (ups * spb) > 0 ? _asDouble(m?['cost']) / (ups * spb) : 0.0;
+          final unitMrp = (ups * spb) > 0 ? _asDouble(m?['mrp']) / (ups * spb) : 0.0;
+          estCost += unitCost * baseQty;
+          final co = (m?['manufacturer'] ?? 'General').toString();
+          final nm = (it['name'] ?? m?['name'] ?? 'Item').toString();
+          final rev = unitMrp * baseQty;
+          byCompany[co] = (byCompany[co] ?? 0) + rev;
+          topMeds[nm] = (topMeds[nm] ?? 0) + rev;
+        }
+      } catch (_) {}
+    }
+
+    var expenses = 0.0;
+    for (final e in await d.query('expenses')) {
+      if (e['spent_on'].toString().startsWith(monthPrefix)) expenses += _asDouble(e['amount']);
+    }
+
+    return {
+      'sales': totalSales,
+      'cost': estCost,
+      'gross': totalSales - estCost,
+      'expenses': expenses,
+      'net': totalSales - estCost - expenses,
+      'by_company': byCompany,
+      'by_payment': byPayment,
+      'top_meds': topMeds,
+    };
+  }
+
+  Future<String> exportFullBackupJson() async {
+    final d = await db;
+    final out = <String, dynamic>{
+      'exported_at': DateTime.now().toIso8601String(),
+      'store_settings': await d.query('store_settings'),
+      'medicines': await d.query('medicines'),
+      'suppliers': await d.query('suppliers'),
+      'customers': await d.query('customers'),
+      'customer_ledger': await d.query('customer_ledger'),
+      'expenses': await d.query('expenses'),
+      'sales': await d.query('sync_queue'),
+      'returns': await d.query('returns_log'),
+      'receiving': await d.query('receiving_queue'),
+      'controlled_register': await d.query('controlled_register'),
+      'stock_adjustments': await d.query('stock_adjustments'),
+      'temperature_logs': await d.query('temperature_logs'),
+    };
+    return const JsonEncoder.withIndent('  ').convert(out);
+  }
+
   Future<int> pendingCount() async {
     final d = await db;
     Future<int> cnt(String table, String col) async =>
@@ -669,15 +947,17 @@ class LocalDb {
     await d.delete('temperature_logs', where: "status = 'SYNCED'");
   }
 
-  Future<Map<String, dynamic>> dashboardStats() async {
+  Future<Map<String, dynamic>> dashboardStats({int periodDays = 1}) async {
     final d = await db;
-    final todayPrefix = DateTime.now().toIso8601String().substring(0, 10);
-    final monthPrefix = todayPrefix.substring(0, 7);
+    final cutoff = DateTime.now().subtract(Duration(days: periodDays - 1));
+    final cutoffStr = DateTime(cutoff.year, cutoff.month, cutoff.day).toIso8601String().substring(0, 10);
+    final monthPrefix = DateTime.now().toIso8601String().substring(0, 7);
 
     final sales = await d.query('sync_queue');
-    var todayRev = 0.0;
-    var todayBills = 0;
+    var periodRev = 0.0;
+    var periodBills = 0;
     var monthRev = 0.0;
+    final byPayment = <String, double>{};
     final daily = <String, double>{};
     for (var i = 6; i >= 0; i--) {
       final dt = DateTime.now().subtract(Duration(days: i));
@@ -686,43 +966,42 @@ class LocalDb {
     for (final s in sales) {
       final day = s['created_at'].toString().substring(0, 10);
       final tot = _asDouble(s['total']);
-      if (day == todayPrefix) {
-        todayRev += tot;
-        todayBills++;
+      if (day.compareTo(cutoffStr) >= 0) {
+        periodRev += tot;
+        periodBills++;
+        final pm = (s['payment_method'] ?? 'CASH').toString();
+        byPayment[pm] = (byPayment[pm] ?? 0) + tot;
       }
       if (day.startsWith(monthPrefix)) monthRev += tot;
       if (daily.containsKey(day)) daily[day] = daily[day]! + tot;
     }
 
     final exps = await d.query('expenses');
-    var todayExp = 0.0;
+    var periodExp = 0.0;
     var monthExp = 0.0;
     for (final e in exps) {
       final dt = e['spent_on'].toString();
       final amt = _asDouble(e['amount']);
-      if (dt == todayPrefix) todayExp += amt;
+      if (dt.compareTo(cutoffStr) >= 0) periodExp += amt;
       if (dt.startsWith(monthPrefix)) monthExp += amt;
     }
 
-    final rets = await d.query('returns_log');
     var totalRefunds = 0.0;
-    for (final r in rets) {
-      totalRefunds += _asDouble(r['refund']);
+    for (final r in await d.query('returns_log')) {
+      if (r['created_at'].toString().substring(0, 10).compareTo(cutoffStr) >= 0) totalRefunds += _asDouble(r['refund']);
     }
 
-    final custs = await d.query('customers');
     var totalUdhar = 0.0;
-    for (final c in custs) {
+    for (final c in await d.query('customers')) {
       final b = _asDouble(c['balance']);
       if (b > 0) totalUdhar += b;
     }
 
     final meds = await d.query('medicines');
-    var lowStock = 0;
-    var outStock = 0;
-    var expiring = 0;
+    var lowStock = 0, outStock = 0, expiring = 0, quarantined = 0;
     final soonCutoff = DateTime.now().add(const Duration(days: 90));
     for (final m in meds) {
+      if (_asInt(m['is_quarantined']) == 1) quarantined++;
       final st = _asInt(m['stock']);
       final rl = _asInt(m['reorder_level']);
       if (st <= 0) {
@@ -738,10 +1017,10 @@ class LocalDb {
     }
 
     return {
-      'today_rev': todayRev,
-      'today_bills': todayBills,
+      'today_rev': periodRev,
+      'today_bills': periodBills,
       'month_rev': monthRev,
-      'today_exp': todayExp,
+      'today_exp': periodExp,
       'month_exp': monthExp,
       'refunds': totalRefunds,
       'udhar': totalUdhar,
@@ -749,7 +1028,9 @@ class LocalDb {
       'low_stock': lowStock,
       'out_stock': outStock,
       'expiring': expiring,
+      'quarantined': quarantined,
       'daily': daily,
+      'by_payment': byPayment,
     };
   }
 
@@ -759,13 +1040,10 @@ class LocalDb {
     return int.tryParse(v?.toString() ?? '') ?? fallback;
   }
 
-  static double _asDouble(dynamic v) {
+  static double _asDouble(dynamic v, [double fallback = 0.0]) {
     if (v is num) return v.toDouble();
-    return double.tryParse(v?.toString() ?? '') ?? 0.0;
+    return double.tryParse(v?.toString() ?? '') ?? fallback;
   }
 
-  static int _asBoolInt(dynamic v) {
-    if (v == true || v == 1 || v == '1') return 1;
-    return 0;
-  }
+  static int _asBoolInt(dynamic v) => (v == true || v == 1 || v == '1') ? 1 : 0;
 }

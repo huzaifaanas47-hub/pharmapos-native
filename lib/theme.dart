@@ -12,18 +12,21 @@ class AppColors {
   static const warn = Color(0xFFFBBF24);
   static const bad = Color(0xFFF87171);
   static const purple = Color(0xFFA78BFA);
+
+  // Global reactive theme notifier (Dark by default, Light toggleable)
+  static final ValueNotifier<ThemeMode> themeMode = ValueNotifier(ThemeMode.dark);
 }
 
-void showAppToast(BuildContext context, String msg) {
+void showAppToast(BuildContext context, String msg, {bool isError = false}) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(msg, style: const TextStyle(color: Colors.white)),
-      backgroundColor: AppColors.surface,
+      backgroundColor: isError ? const Color(0xFF7F1D1D) : AppColors.surface,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppColors.border),
+        side: BorderSide(color: isError ? AppColors.bad : AppColors.border),
       ),
     ),
   );

@@ -95,16 +95,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-latest
-          name: PharmaPOS Native v2.0.0 (Full Offline Suite — Android + Windows)
+          name: PharmaPOS Native v3.0.0 (Complete PC & Android Suite)
           body: |
-            Complete native offline-first PharmaPOS v2.0.0 built with Flutter + SQLite v2 and automatic multi-tenant cloud sync.
-            - **Dashboard:** KPIs, 7-day sales bar chart, Referral Code (+10d each) & Quick Actions
-            - **POS Counter:** Unit/Strip/Box picker, Hold/Resume, Udhar Customer picker + inline add, Stock filters, Receipt slip preview
-            - **Bills & Returns:** Search invoices, reprint/copy receipt slip, process item returns with restock
-            - **Items & Barcodes:** Add/Edit items, **Auto EAN-13 Barcode generator + live preview**, Initial Opening Stock, Low/Out/Expiring filters
-            - **Stock Receiving:** Receive batches offline and auto-sync to server
-            - **Accounts:** Udhar customer ledger + WhatsApp reminders, Expenses CRUD, Low-stock Reorder list
-            - **Tools:** Multi-queue Sync Center, Cold-Chain logger with excursion alerts, Recall/Expiry check
+            Complete native offline-first PharmaPOS v3.0.0 built with Flutter + SQLite v3 and automatic multi-tenant cloud sync.
+            - **Dashboard:** Period selector (Today/7d/30d), KPIs, Payment Breakdown, 7-day sales chart, Referral Code (+10d each), Quarantined alerts & Quick Actions
+            - **POS Counter:** Unit/Strip/Box picker, PC keyboard shortcuts (`F2` search, `F4` hold, `F8` unit, `F9` checkout), Buyer NTN/CNIC, Quarantine block, **Schedule B/D/E/Rx Prescription & Qualified Person Approval PIN dialog**, Hold/Resume, Udhar Customer picker, Direct 80mm/58mm HTML Receipt Printing
+            - **Bills & Returns:** Payment filter chips, search, reprint 80mm/58mm/A4 HTML receipts, item returns with restock
+            - **Items & Barcodes:** Add/Edit/Delete items, DRAP Reg # & Tax %, **Auto EAN-13 Barcode generator + printable sticker sheet (A4/Thermal 50mm)**, **Stock Adjustments & Adj Log**, Initial Opening Stock
+            - **Stock Receiving:** Multi-line invoice receiving with saved distributor quick-fill, live total units & invoice cost
+            - **Accounts:** Udhar customer ledger + history + WhatsApp reminders, Expenses CRUD, Low-stock Reorder list, **Distributors / Suppliers CRUD**
+            - **Compliance:** **Controlled Drug Register (CSV export)**, **Recall / Quarantine (DRAP ref & POS block)**, Cold-Chain logger with excursion alerts, Multi-queue Sync Center
+            - **Reports:** **Profit & Loss (month picker)**, **Company Sales**, **CSV Exports & Full JSON Backup**
+            - **Settings:** Editable **Store Settings & Drug License** (synced to server), **Staff & Qualified Person PIN management**, **Dark / Light Theme toggle**, Referral Code copy, Demo Catalog, Clear Synced Queue
             - **Android:** Download `PharmaPOS-Android.apk`
             - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
           files: |
