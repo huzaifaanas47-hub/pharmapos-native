@@ -7,6 +7,9 @@ import '../db/local_db.dart';
 
 class SyncResult {
   final int syncedSales;
+  final int syncedMeds;
+  final int syncedCustomers;
+  final int syncedReceiving;
   final int syncedTemps;
   final int errors;
   final bool catalogUpdated;
@@ -14,6 +17,9 @@ class SyncResult {
 
   const SyncResult({
     this.syncedSales = 0,
+    this.syncedMeds = 0,
+    this.syncedCustomers = 0,
+    this.syncedReceiving = 0,
     this.syncedTemps = 0,
     this.errors = 0,
     this.catalogUpdated = false,
@@ -38,6 +44,7 @@ class SyncService {
   String plan = '';
   String planStatus = '';
   String trialEndsAt = '';
+  String referralCode = '';
   bool offlineDemo = false;
   String _cookie = '';
   String _csrf = '';
@@ -60,6 +67,7 @@ class SyncService {
     plan = prefs.getString('plan') ?? '';
     planStatus = prefs.getString('plan_status') ?? '';
     trialEndsAt = prefs.getString('trial_ends_at') ?? '';
+    referralCode = prefs.getString('referral_code') ?? '';
     offlineDemo = prefs.getBool('offline_demo') ?? false;
     _cookie = prefs.getString('session_cookie') ?? '';
     _csrf = prefs.getString('csrf_token') ?? '';
@@ -104,8 +112,7 @@ class SyncService {
     return plan;
   }
 
-  static bool _hasNet(List<ConnectivityResult> r) =>
-      r.any((e) => e != ConnectivityResult.none);
+  static bool _hasNet(List<ConnectivityResult> r) => r.any((e) => e != ConnectivityResult.none);
 
   String _cleanBase(String url) {
     var u = url.trim();
@@ -141,12 +148,14 @@ class SyncService {
     plan = 'DEMO';
     planStatus = 'TRIAL';
     trialEndsAt = '';
+    referralCode = 'DEM1234';
     await LocalDb.instance.seedDemoCatalog();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('offline_demo', true);
     await prefs.setString('username', username);
     await prefs.setString('full_name', fullName);
     await prefs.setString('store_name', storeName);
+    await prefs.setString('referral_code', referralCode);
     _notify();
   }
 
@@ -160,7 +169,6 @@ class SyncService {
       return 'Enter your full server URL (e.g. https://yoursite.com/pa1/index.php).';
     }
     try {
-      // 1. Fetch login page for session cookie + CSRF token (auto-fallback to /index.php on 404)
       var getRes = await http.get(Uri.parse('$base/login')).timeout(const Duration(seconds: 15));
       if (getRes.statusCode == 404 && !base.endsWith('/index.php')) {
         final withIndex = '$base/index.php';
@@ -177,17 +185,12 @@ class SyncService {
       final csrfMatch = RegExp(r'name="_csrf"\s+value="([^"]+)"').firstMatch(getRes.body);
       final formCsrf = csrfMatch?.group(1) ?? '';
 
-      // 2. Submit login form
       final client = http.Client();
       final req = http.Request('POST', Uri.parse('$base/login'))
         ..followRedirects = false
         ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
         ..headers['Cookie'] = _cookie
-        ..bodyFields = {
-          '_csrf': formCsrf,
-          'username': user.trim(),
-          'password': password,
-        };
+        ..bodyFields = {'_csrf': formCsrf, 'username': user.trim(), 'password': password};
       final streamed = await client.send(req).timeout(const Duration(seconds: 15));
       final postRes = await http.Response.fromStream(streamed);
       client.close();
@@ -197,10 +200,7 @@ class SyncService {
         return 'Login failed (HTTP ${postRes.statusCode}). Check server URL.';
       }
 
-      // 3. Verify via /api/session (also loads pharmacy name + plan)
-      final sessRes = await http
-          .get(Uri.parse('$base/api/session'), headers: _headers())
-          .timeout(const Duration(seconds: 15));
+      final sessRes = await http.get(Uri.parse('$base/api/session'), headers: _headers()).timeout(const Duration(seconds: 15));
       if (sessRes.statusCode == 403) {
         try {
           final b = jsonDecode(sessRes.body) as Map<String, dynamic>;
@@ -209,13 +209,9 @@ class SyncService {
           return 'Subscription expired or suspended. Contact Super Admin.';
         }
       }
-      if (sessRes.statusCode != 200) {
-        return 'Invalid username or password.';
-      }
+      if (sessRes.statusCode != 200) return 'Invalid username or password.';
       final sess = jsonDecode(sessRes.body) as Map<String, dynamic>;
-      if (sess['ok'] != true) {
-        return (sess['error'] ?? 'Invalid username or password.').toString();
-      }
+      if (sess['ok'] != true) return (sess['error'] ?? 'Invalid username or password.').toString();
 
       _csrf = (sess['csrf'] ?? '').toString();
       serverUrl = base;
@@ -226,6 +222,7 @@ class SyncService {
       plan = (sess['plan'] ?? '').toString();
       planStatus = (sess['status'] ?? '').toString();
       trialEndsAt = (sess['trial_ends_at'] ?? '').toString();
+      referralCode = (sess['referral_code'] ?? '').toString();
       offlineDemo = false;
 
       final prefs = await SharedPreferences.getInstance();
@@ -236,6 +233,7 @@ class SyncService {
       await prefs.setString('plan', plan);
       await prefs.setString('plan_status', planStatus);
       await prefs.setString('trial_ends_at', trialEndsAt);
+      await prefs.setString('referral_code', referralCode);
       await prefs.setBool('offline_demo', false);
       await prefs.setString('session_cookie', _cookie);
       await prefs.setString('csrf_token', _csrf);
@@ -257,6 +255,7 @@ class SyncService {
     plan = '';
     planStatus = '';
     trialEndsAt = '';
+    referralCode = '';
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
@@ -267,9 +266,7 @@ class SyncService {
   Future<bool> _refreshSession() async {
     if (serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
-      final res = await http
-          .get(Uri.parse('$serverUrl/api/session'), headers: _headers())
-          .timeout(const Duration(seconds: 10));
+      final res = await http.get(Uri.parse('$serverUrl/api/session'), headers: _headers()).timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return false;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (data['ok'] != true) return false;
@@ -279,12 +276,14 @@ class SyncService {
       if (data['plan'] != null) plan = data['plan'].toString();
       if (data['status'] != null) planStatus = data['status'].toString();
       if (data['trial_ends_at'] != null) trialEndsAt = data['trial_ends_at'].toString();
+      if (data['referral_code'] != null) referralCode = data['referral_code'].toString();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('csrf_token', _csrf);
       await prefs.setString('store_name', storeName);
       await prefs.setString('plan', plan);
       await prefs.setString('plan_status', planStatus);
       await prefs.setString('trial_ends_at', trialEndsAt);
+      await prefs.setString('referral_code', referralCode);
       return true;
     } catch (_) {
       return false;
@@ -294,9 +293,7 @@ class SyncService {
   Future<bool> refreshCatalog() async {
     if (offlineDemo || serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
-      final res = await http
-          .get(Uri.parse('$serverUrl/api/catalog'), headers: _headers())
-          .timeout(const Duration(seconds: 20));
+      final res = await http.get(Uri.parse('$serverUrl/api/catalog'), headers: _headers()).timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) return false;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (data['ok'] != true || data['items'] is! List) return false;
@@ -312,96 +309,147 @@ class SyncService {
   }
 
   Future<SyncResult> syncAll() async {
-    if (offlineDemo) {
-      return const SyncResult(message: 'Running in Offline Demo mode (local SQLite only).');
-    }
-    if (isSyncing) {
-      return const SyncResult(message: 'Sync already in progress…');
-    }
-    if (!isOnline) {
-      return const SyncResult(message: 'No internet connection. Changes stay safely queued offline.');
-    }
+    if (offlineDemo) return const SyncResult(message: 'Offline Demo Mode (local SQLite only).');
+    if (isSyncing) return const SyncResult(message: 'Sync already in progress…');
+    if (!isOnline) return const SyncResult(message: 'No internet connection. Everything is saved offline.');
 
     isSyncing = true;
     _notify();
-    int syncedSales = 0;
-    int syncedTemps = 0;
-    int errors = 0;
-    bool catalogOk = false;
+    var sMeds = 0, sCust = 0, sRec = 0, sSales = 0, sTemp = 0, errs = 0;
+    var catalogOk = false;
 
     try {
-      final okSession = await _refreshSession();
-      if (!okSession) {
-        return const SyncResult(message: 'Session expired or subscription paused. Sign in again to sync.');
+      if (!await _refreshSession()) {
+        return const SyncResult(message: 'Session expired or paused. Sign in again to sync.');
       }
 
-      // 1. Push pending sales
-      final sales = await LocalDb.instance.getQueue(status: 'PENDING');
-      for (final row in sales) {
+      // 1. Push pending new/edited medicines
+      final meds = await LocalDb.instance.getPendingMedicines(status: 'PENDING');
+      for (final row in meds) {
         final uuid = row['client_uuid'].toString();
-        final payload = jsonDecode(row['payload'].toString()) as Map<String, dynamic>;
+        final localId = row['local_med_id'] as int;
         try {
-          final res = await http
-              .post(
-                Uri.parse('$serverUrl/api/sales'),
-                headers: _headers(json: true),
-                body: jsonEncode(payload),
-              )
-              .timeout(const Duration(seconds: 20));
+          final res = await http.post(Uri.parse('$serverUrl/api/medicines'), headers: _headers(json: true), body: row['payload'].toString()).timeout(const Duration(seconds: 20));
           final body = jsonDecode(res.body) as Map<String, dynamic>;
           if (res.statusCode == 200 && body['ok'] == true) {
-            await LocalDb.instance.markSaleSynced(uuid, body['invoice_no']?.toString());
-            syncedSales++;
+            await LocalDb.instance.markMedicineSynced(uuid, localId, int.tryParse(body['id']?.toString() ?? ''));
+            sMeds++;
           } else {
-            await LocalDb.instance.markSaleError(uuid, body['error']?.toString() ?? 'Rejected by server');
-            errors++;
+            await LocalDb.instance.markMedicineError(uuid, body['error']?.toString() ?? 'Rejected');
+            errs++;
           }
         } catch (_) {
           break;
         }
       }
 
-      // 2. Push pending temperature logs
+      // 2. Push pending customers
+      final custs = await LocalDb.instance.getCustomers(syncStatus: 'PENDING');
+      for (final c in custs) {
+        try {
+          final res = await http.post(
+            Uri.parse('$serverUrl/api/customers'),
+            headers: _headers(json: true),
+            body: jsonEncode({'name': c['name'], 'phone': c['phone']}),
+          ).timeout(const Duration(seconds: 15));
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          if (res.statusCode == 200 && body['ok'] == true) {
+            await LocalDb.instance.markCustomerSynced(c['id'] as int, int.tryParse(body['id'].toString()) ?? 0);
+            sCust++;
+          }
+        } catch (_) {
+          break;
+        }
+      }
+
+      // 3. Push pending stock receiving batches
+      final recs = await LocalDb.instance.getReceivingQueue(status: 'PENDING');
+      for (final r in recs) {
+        final uuid = r['client_uuid'].toString();
+        try {
+          final res = await http.post(Uri.parse('$serverUrl/api/receiving'), headers: _headers(json: true), body: r['payload'].toString()).timeout(const Duration(seconds: 20));
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          if (res.statusCode == 200 && body['ok'] == true) {
+            await LocalDb.instance.markReceivingSynced(uuid);
+            sRec++;
+          } else {
+            await LocalDb.instance.markReceivingError(uuid, body['error']?.toString() ?? 'Rejected');
+            errs++;
+          }
+        } catch (_) {
+          break;
+        }
+      }
+
+      // 4. Push pending sales (idempotent via client_uuid)
+      final sales = await LocalDb.instance.getQueue(status: 'PENDING');
+      for (final row in sales) {
+        final uuid = row['client_uuid'].toString();
+        try {
+          final res = await http.post(Uri.parse('$serverUrl/api/sales'), headers: _headers(json: true), body: row['payload'].toString()).timeout(const Duration(seconds: 20));
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          if (res.statusCode == 200 && body['ok'] == true) {
+            await LocalDb.instance.markSaleSynced(uuid, body['invoice_no']?.toString());
+            sSales++;
+          } else {
+            await LocalDb.instance.markSaleError(uuid, body['error']?.toString() ?? 'Rejected');
+            errs++;
+          }
+        } catch (_) {
+          break;
+        }
+      }
+
+      // 5. Push pending cold-chain readings
       final temps = await LocalDb.instance.getTemperatureLogs(status: 'PENDING');
       for (final row in temps) {
         final uuid = row['client_uuid'].toString();
         try {
-          final res = await http
-              .post(
-                Uri.parse('$serverUrl/api/temperature'),
-                headers: _headers(json: true),
-                body: jsonEncode({
-                  'client_uuid': uuid,
-                  'zone': row['zone'],
-                  'reading_c': row['reading_c'],
-                  'note': row['note'],
-                }),
-              )
-              .timeout(const Duration(seconds: 15));
+          final res = await http.post(
+            Uri.parse('$serverUrl/api/temperature'),
+            headers: _headers(json: true),
+            body: jsonEncode({
+              'client_uuid': uuid,
+              'zone': row['zone'],
+              'reading_c': row['reading_c'].toString(),
+              'corrective_action': row['note'],
+              'recorded_at': row['created_at'],
+            }),
+          ).timeout(const Duration(seconds: 15));
           final body = jsonDecode(res.body) as Map<String, dynamic>;
           if (res.statusCode == 200 && body['ok'] == true) {
             await LocalDb.instance.markTempSynced(uuid);
-            syncedTemps++;
+            sTemp++;
           } else {
             await LocalDb.instance.markTempError(uuid, body['error']?.toString() ?? 'Rejected');
-            errors++;
+            errs++;
           }
         } catch (_) {
           break;
         }
       }
 
-      // 3. Refresh catalog
+      // 6. Pull fresh catalog
       catalogOk = await refreshCatalog();
 
+      final parts = <String>[
+        if (sSales > 0) '$sSales sale(s)',
+        if (sMeds > 0) '$sMeds item(s)',
+        if (sRec > 0) '$sRec stock batch(es)',
+        if (sCust > 0) '$sCust customer(s)',
+        if (sTemp > 0) '$sTemp temp log(s)',
+      ];
       return SyncResult(
-        syncedSales: syncedSales,
-        syncedTemps: syncedTemps,
-        errors: errors,
+        syncedSales: sSales,
+        syncedMeds: sMeds,
+        syncedCustomers: sCust,
+        syncedReceiving: sRec,
+        syncedTemps: sTemp,
+        errors: errs,
         catalogUpdated: catalogOk,
-        message: 'Synced $syncedSales sale(s), $syncedTemps temp log(s)'
-            '${errors > 0 ? ', $errors need review' : ''}'
-            '${catalogOk ? ' • Catalog updated' : ''}.',
+        message: (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') +
+            (errs > 0 ? ' • $errs need review' : '') +
+            (catalogOk ? ' • Catalog refreshed' : ''),
       );
     } finally {
       isSyncing = false;

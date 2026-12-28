@@ -95,12 +95,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-latest
-          name: PharmaPOS Native v1.1.0 (Android APK + Windows EXE)
+          name: PharmaPOS Native v2.0.0 (Full Offline Suite — Android + Windows)
           body: |
-            Native offline-first PharmaPOS v1.1.0 built with Flutter + local SQLite and automatic multi-tenant cloud sync.
-            - Auto `/index.php` login fallback (works with or without `/index.php` in Server URL)
-            - White-labeled pharmacy name & live trial/plan badge from server
-            - Hold/Resume bills, stock filter chips (`All`, `In Stock`, `Low Stock`, `Out`), cart `−/+` steppers, sync KPI dashboard
+            Complete native offline-first PharmaPOS v2.0.0 built with Flutter + SQLite v2 and automatic multi-tenant cloud sync.
+            - **Dashboard:** KPIs, 7-day sales bar chart, Referral Code (+10d each) & Quick Actions
+            - **POS Counter:** Unit/Strip/Box picker, Hold/Resume, Udhar Customer picker + inline add, Stock filters, Receipt slip preview
+            - **Bills & Returns:** Search invoices, reprint/copy receipt slip, process item returns with restock
+            - **Items & Barcodes:** Add/Edit items, **Auto EAN-13 Barcode generator + live preview**, Initial Opening Stock, Low/Out/Expiring filters
+            - **Stock Receiving:** Receive batches offline and auto-sync to server
+            - **Accounts:** Udhar customer ledger + WhatsApp reminders, Expenses CRUD, Low-stock Reorder list
+            - **Tools:** Multi-queue Sync Center, Cold-Chain logger with excursion alerts, Recall/Expiry check
             - **Android:** Download `PharmaPOS-Android.apk`
             - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
           files: |
