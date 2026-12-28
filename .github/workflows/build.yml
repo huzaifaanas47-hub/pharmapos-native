@@ -95,9 +95,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-latest
-          name: PharmaPOS Native v1.0.0 (Android APK + Windows EXE)
+          name: PharmaPOS Native v1.1.0 (Android APK + Windows EXE)
           body: |
-            Native offline-first PharmaPOS apps built with Flutter + local SQLite and automatic cloud sync.
+            Native offline-first PharmaPOS v1.1.0 built with Flutter + local SQLite and automatic multi-tenant cloud sync.
+            - Auto `/index.php` login fallback (works with or without `/index.php` in Server URL)
+            - White-labeled pharmacy name & live trial/plan badge from server
+            - Hold/Resume bills, stock filter chips (`All`, `In Stock`, `Low Stock`, `Out`), cart `−/+` steppers, sync KPI dashboard
             - **Android:** Download `PharmaPOS-Android.apk`
             - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
           files: |
