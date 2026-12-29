@@ -243,15 +243,10 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.8.0-latest
-          name: PharmaPOS Native v3.8.0 (Signed APK Ready + Full Web Receiving, Inventory & AI)
+          tag_name: v3.9.0-latest
+          name: PharmaPOS Native v3.9.0 (Signed APK Ready + Full Web Receiving, Inventory & AI)
           body: |
-            PharmaPOS Native v3.8.0:
-            - **Android Release Signing:** CI now signs APKs with your permanent `ANDROID_*` GitHub Actions Secrets (`PKCS12`) so future updates install smoothly over existing installs without uninstalling.
-            - **Full Web-Parity Stock Receiving:** Search local store + DRAP/shared catalog, GTIN/2D GS1 barcode scan bar, **Scan Bill with AI**, **Scan Box with AI**, inline new medicine creation with **AI Rx & Schedule Check**, Rack/TP/Cost/MRP/Margin %, Legacy vs Serialized 2D pack scanning.
-            - **Full Inventory, Products & AI Features:** **Auto-Fill from Package (AI photos/name)**, DRAP Quick-copy with clickable pack GTIN chips, **Search with AI**, **Search Google**, **AI Rx/Schedule Classifier**, **Ask AI** business advisor tab, CSV export, and extended filters (`Recalled`, `Controlled`, `Cold Chain`).
-            - **Windows PC Installer:** `PharmaPOS-Setup.exe` (bundles EXE + DLLs + logo + Desktop shortcut).
-            - **Android:** `PharmaPOS-Android.apk`.
+            Camera scan at the Android counter, phone-to-web scanner relay (see web/), new green theme.
           files: |
             dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk

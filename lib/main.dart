@@ -61,7 +61,7 @@ class PharmaPosApp extends StatelessWidget {
   ThemeData _lightTheme() => ThemeData.light(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: const Color(0xFFF1F5F9),
         colorScheme: const ColorScheme.light(
-          primary: Color(0xFF0284C7),
+          primary: Color(0xFF0F766E),
           secondary: AppColors.indigo,
           surface: Colors.white,
           error: Color(0xFFDC2626),
@@ -71,7 +71,7 @@ class PharmaPosApp extends StatelessWidget {
           fillColor: Colors.white,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF0F766E), width: 1.5)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         ),
         cardTheme: CardThemeData(
@@ -887,8 +887,10 @@ class _PosScreenState extends State<PosScreen> {
     final hits = all.where((m) => norm(m['gtin']).isNotEmpty && norm(m['gtin']) == norm(code));
     if (!mounted) return 'Open the counter on the PC';
     if (hits.isEmpty) return 'Not in stock list: $code';
-    _quickAdd(hits.first);
-    return 'Scanned: ${hits.first['name']}';
+    final med = hits.first;
+    final blocked = _isQuarantined(med) || ((med['stock'] as int?) ?? 0) <= 0;
+    _quickAdd(med);
+    return blocked ? 'NOT added (recalled or out of stock): ${med['name']}' : 'Added: ${med['name']}';
   }
 
   @override
@@ -1455,7 +1457,17 @@ class _PosScreenState extends State<PosScreen> {
                   controller: _searchCtrl,
                   focusNode: _searchFocus,
                   onChanged: (_) => _load(),
-                  decoration: const InputDecoration(hintText: 'Search medicine, generic, rack or barcode… (F2)', prefixIcon: Icon(Icons.search)),
+                  decoration: InputDecoration(
+                    hintText: Platform.isAndroid ? 'Search or scan medicine' : 'Search medicine, generic, rack or barcode… (F2)',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: Platform.isAndroid
+                        ? IconButton(
+                            tooltip: 'Scan with camera',
+                            icon: const Icon(Icons.qr_code_scanner),
+                            onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => CameraScanPage(onCode: _onPhoneScan))),
+                          )
+                        : null,
+                  ),
                 ),
               ),
               if (wide) ...[

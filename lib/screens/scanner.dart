@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _port = 8765;
 
@@ -48,6 +49,46 @@ class ScanHost {
   }
 }
 
+/// Phone counter: scan straight into this phone's bill.
+class CameraScanPage extends StatefulWidget {
+  const CameraScanPage({super.key, required this.onCode});
+  final Future<String> Function(String code) onCode;
+  @override
+  State<CameraScanPage> createState() => _CameraScanPageState();
+}
+
+class _CameraScanPageState extends State<CameraScanPage> {
+  String _status = 'Point the camera at a pack';
+  String _last = '';
+  DateTime _at = DateTime(0);
+  bool _busy = false;
+
+  Future<void> _read(BarcodeCapture c) async {
+    final code = c.barcodes.isEmpty ? null : c.barcodes.first.rawValue;
+    if (code == null || _busy) return;
+    final now = DateTime.now();
+    final same = code == _last && now.difference(_at).inMilliseconds < 1500;
+    _last = code;
+    _at = now; // a pack held in view counts once
+    if (same) return;
+    _busy = true;
+    final msg = await widget.onCode(code);
+    _busy = false;
+    HapticFeedback.mediumImpact();
+    if (mounted) setState(() => _status = msg);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Scan to bill')),
+        body: Column(children: [
+          Expanded(child: MobileScanner(onDetect: _read)),
+          Padding(padding: const EdgeInsets.all(16), child: Text(_status, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18))),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Back to bill'))),
+        ]),
+      );
+}
+
 /// Phone side: camera scanner that sends each code to the PC.
 class PhoneScannerPage extends StatefulWidget {
   const PhoneScannerPage({super.key});
@@ -62,6 +103,15 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
   String _last = '';
   DateTime _at = DateTime(0);
 
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      _ip.text = p.getString('scan_host') ?? '';
+      _pin.text = p.getString('scan_pin') ?? '';
+    });
+  }
+
   Future<void> _send(BarcodeCapture c) async {
     final code = c.barcodes.isEmpty ? null : c.barcodes.first.rawValue;
     final now = DateTime.now();
@@ -70,10 +120,17 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
     _at = now;
     String msg;
     try {
-      final uri = Uri(scheme: 'http', host: _ip.text.trim(), port: _port, queryParameters: {'pin': _pin.text.trim(), 'code': code});
+      final host = _ip.text.trim();
+      final query = {'pin': _pin.text.trim(), 'code': code};
+      final uri = host.startsWith('https://') ? Uri.parse(host).replace(queryParameters: query) : Uri(scheme: 'http', host: host, port: _port, queryParameters: query);
       final r = await http.get(uri).timeout(const Duration(seconds: 4));
       msg = r.statusCode == 200 ? r.body : 'Wrong code. Check it on the PC.';
       HapticFeedback.mediumImpact();
+      if (r.statusCode == 200) {
+        final p = await SharedPreferences.getInstance();
+        await p.setString('scan_host', host);
+        await p.setString('scan_pin', query['pin']!);
+      }
     } catch (_) {
       msg = 'PC not reached. Use the same Wi-Fi and check the address.';
       _last = '';
@@ -88,7 +145,7 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Row(children: [
-              Expanded(child: TextField(controller: _ip, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'PC address'))),
+              Expanded(child: TextField(controller: _ip, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'PC address or web link'))),
               const SizedBox(width: 8),
               SizedBox(width: 110, child: TextField(controller: _pin, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Code'))),
             ]),
