@@ -23,7 +23,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.addListener(_onSync);
     _load();
+  }
+
+  void _onSync() {
+    if (mounted && !SyncService.instance.isSyncing) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.removeListener(_onSync);
+    super.dispose();
   }
 
   Future<void> _load() async {

@@ -35,6 +35,10 @@ class PharmaPosApp extends StatelessWidget {
           surface: AppColors.surface,
           error: AppColors.bad,
         ),
+        visualDensity: VisualDensity.standard,
+        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+        outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
+        navigationRailTheme: NavigationRailThemeData(indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), indicatorColor: AppColors.accent.withOpacity(0.18)),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: AppColors.field,

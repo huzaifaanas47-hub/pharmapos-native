@@ -610,6 +610,83 @@ class LocalDb {
     await saveSupplier(name: 'Allied Distributors', license: 'DL-45210', phone: '0300-1234567', address: 'Lahore');
   }
 
+  /* ---------------- SERVER SNAPSHOT ---------------- */
+  Future<void> importServerData(Map<String, dynamic> data) async {
+    final d = await db;
+    List<Map<String, dynamic>> list(String k) => ((data[k] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    await d.transaction((txn) async {
+      for (final s in list('sales')) {
+        final uuid = (s['client_uuid'] ?? 'srv-${s['id']}').toString();
+        final items = ((s['items'] as List?) ?? []).map((e) {
+          final i = Map<String, dynamic>.from(e as Map);
+          final label = (i['qty_label'] ?? '').toString();
+          final m = RegExp(r'^(\d+)\s*x?\s*(.*)$').firstMatch(label);
+          return {
+            'medicine_id': _asInt(i['medicine_id']),
+            'name': '${i['name']} ${i['strength'] ?? ''}'.trim(),
+            'qty': m == null ? _asInt(i['qty_base']) : int.parse(m.group(1)!),
+            'unit': m == null ? label : m.group(2),
+            'base_qty': _asInt(i['qty_base']),
+            'line_total': _asDouble(i['line_total']),
+          };
+        }).toList();
+        final row = {
+          'client_uuid': uuid,
+          'kind': 'sale',
+          'summary': items.map((i) => i['name']).join(', '),
+          'total': _asDouble(s['total']),
+          'discount': _asDouble(s['discount']),
+          'payment_method': (s['payment_method'] ?? 'CASH').toString(),
+          'customer_name': (s['customer_name'] ?? 'Walk-in Customer').toString(),
+          'status': 'SYNCED',
+          'server_ref': s['invoice_no']?.toString(),
+          'created_at': s['created_at'].toString().replaceFirst(' ', 'T'),
+        };
+        // Bills made on this device keep their own line details.
+        final old = await txn.query('sync_queue', where: 'client_uuid = ?', whereArgs: [uuid], limit: 1);
+        if (old.isEmpty) {
+          await txn.insert('sync_queue', {...row, 'payload': jsonEncode({'items': items, 'paid': s['paid']})});
+        } else {
+          await txn.update('sync_queue', {'status': 'SYNCED', 'server_ref': row['server_ref'], 'error_msg': null}, where: 'client_uuid = ?', whereArgs: [uuid]);
+        }
+      }
+
+      final seen = <String, int>{};
+      String key(Object? inv, Object? med, Object? qty) => '$inv|${_asInt(med)}|${_asInt(qty)}';
+      for (final r in await txn.query('returns_log')) {
+        final k = key(r['invoice_ref'], r['medicine_id'], r['qty_base']);
+        seen[k] = (seen[k] ?? 0) + 1;
+      }
+      for (final r in list('returns')) {
+        final k = key(r['invoice_no'], r['medicine_id'], r['qty_base']);
+        if ((seen[k] ?? 0) > 0) {
+          seen[k] = seen[k]! - 1;
+          continue;
+        }
+        await txn.insert('returns_log', {
+          'sale_uuid': 'srv',
+          'invoice_ref': r['invoice_no'].toString(),
+          'medicine_id': _asInt(r['medicine_id']),
+          'item_name': r['name'].toString(),
+          'qty_base': _asInt(r['qty_base']),
+          'refund': _asDouble(r['refund_amount']),
+          'reason': (r['reason'] ?? '').toString(),
+          'restock': 1,
+          'created_at': r['created_at'].toString().replaceFirst(' ', 'T'),
+        });
+      }
+
+      // Existing customers must also get the server's current udhar balance.
+      for (final c in list('customers')) {
+        await txn.update('customers', {'name': c['name'].toString(), 'balance': _asDouble(c['balance'])}, where: 'server_id = ?', whereArgs: [_asInt(c['id'])]);
+      }
+    });
+    await mergeServerCustomers(list('customers'));
+    await replaceSuppliers(list('suppliers'));
+    await replaceQualifiedPersons(list('qps'));
+    if (data['store'] is Map) await saveStoreSettings(Map<String, dynamic>.from(data['store'] as Map));
+  }
+
   /* ---------------- SALES / RETURNS ---------------- */
   Future<void> queueSale({
     required String clientUuid,

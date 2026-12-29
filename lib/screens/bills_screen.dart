@@ -1,3 +1,4 @@
+import '../services/sync_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,7 +26,18 @@ class _BillsScreenState extends State<BillsScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.addListener(_onSync);
     _load();
+  }
+
+  void _onSync() {
+    if (mounted && !SyncService.instance.isSyncing) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.removeListener(_onSync);
+    super.dispose();
   }
 
   Future<void> _load() async {

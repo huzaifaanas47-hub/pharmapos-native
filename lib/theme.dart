@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const bg = Color(0xFF070B14);
-  static const surface = Color(0xFF0F1628);
-  static const card = Color(0xFF131C31);
-  static const field = Color(0xFF17223A);
-  static const border = Color(0xFF22304C);
+  static const bg = Color(0xFF0B1120);
+  static const surface = Color(0xFF111A2E);
+  static const card = Color(0xFF17223B);
+  static const field = Color(0xFF1E2A47);
+  static const border = Color(0xFF2B3A5C);
   static const accent = Color(0xFF38BDF8);
-  static const indigo = Color(0xFF6366F1);
+  static const indigo = Color(0xFF818CF8);
   static const ok = Color(0xFF34D399);
   static const warn = Color(0xFFFBBF24);
   static const bad = Color(0xFFF87171);

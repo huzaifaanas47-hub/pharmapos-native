@@ -47,6 +47,7 @@ class SyncService {
   String trialEndsAt = '';
   String referralCode = '';
   bool offlineDemo = false;
+  bool serverOutdated = false;
   String _cookie = '';
   String _csrf = '';
 
@@ -315,6 +316,14 @@ class SyncService {
       if (data['suppliers'] is List) {
         await LocalDb.instance.replaceSuppliers((data['suppliers'] as List).cast<Map<String, dynamic>>());
       }
+      final snap = await http.get(Uri.parse('$serverUrl/api/snapshot'), headers: _headers()).timeout(const Duration(seconds: 30));
+      serverOutdated = snap.statusCode == 404;
+      if (snap.statusCode != 200) return false;
+      final all = jsonDecode(snap.body) as Map<String, dynamic>;
+      if (all['ok'] != true) return false;
+      await LocalDb.instance.importServerData(all);
+      final name = ((all['store'] as Map?)?['store_name'] ?? '').toString().trim();
+      if (name.isNotEmpty) storeName = name;
       lastSyncAt = DateTime.now().toIso8601String();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_sync_at', lastSyncAt!);
@@ -453,7 +462,7 @@ class SyncService {
         syncedTemps: sTemp,
         errors: errs,
         catalogUpdated: catalogOk,
-        message: (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') + (errs > 0 ? ' • $errs need review' : '') + (catalogOk ? ' • Catalog refreshed' : ''),
+        message: (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') + (errs > 0 ? ' • $errs need review' : '') + (catalogOk ? ' • Data refreshed' : serverOutdated ? ' • Update the website files to see bills and udhar' : ' • Could not load website data'),
       );
     } finally {
       isSyncing = false;
