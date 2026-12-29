@@ -2,7 +2,7 @@ name: Build Native Android APK & Windows EXE
 
 on:
   push:
-    branches: [ main, master, release-3.4 ]
+    branches: [ main, master, release-3.4, fix-returns ]
   workflow_dispatch:
 
 permissions:
@@ -110,6 +110,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [android, windows]
+    if: github.ref_name != 'fix-returns'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

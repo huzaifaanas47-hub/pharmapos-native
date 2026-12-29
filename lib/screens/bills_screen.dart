@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../db/local_db.dart';
+import '../services/sync_service.dart';
+import 'return_dialog.dart';
 import '../theme.dart';
 import '../utils/export_util.dart';
 
@@ -87,8 +89,6 @@ class _BillsScreenState extends State<BillsScreen> {
   }
 
   Future<void> _openBill(Map<String, dynamic> sale) async {
-    final payload = jsonDecode(sale['payload'].toString()) as Map<String, dynamic>;
-    final items = (payload['items'] as List?) ?? [];
     final slip = _formatSlip(sale);
 
     await showDialog<void>(
@@ -117,24 +117,14 @@ class _BillsScreenState extends State<BillsScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const Text('Return Items', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                const SizedBox(height: 6),
-                for (final it in items)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    child: ListTile(
-                      dense: true,
-                      title: Text((it['name'] ?? 'Item #${it['medicine_id']}').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('${it['qty']} × ${it['unit']} (${it['base_qty'] ?? it['qty']} units)'),
-                      trailing: TextButton(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _openReturnDialog(sale, Map<String, dynamic>.from(it as Map));
-                        },
-                        child: const Text('Return', style: TextStyle(color: AppColors.bad, fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _openReturnDialog(sale);
+                  },
+                  icon: const Icon(Icons.undo, size: 16, color: AppColors.bad),
+                  label: const Text('Return items', style: TextStyle(color: AppColors.bad)),
+                ),
               ],
             ),
           ),
@@ -154,65 +144,19 @@ class _BillsScreenState extends State<BillsScreen> {
     );
   }
 
-  Future<void> _openReturnDialog(Map<String, dynamic> sale, Map<String, dynamic> item) async {
-    final maxUnits = (item['base_qty'] as int?) ?? (item['qty'] as int?) ?? 1;
-    var qty = 1;
-    var restock = true;
-    final reasonCtrl = TextEditingController();
-    final lineTotal = (sale['total'] as num?)?.toDouble() ?? 0;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) {
-          final estRefund = maxUnits > 0 ? (lineTotal * qty / maxUnits) : 0.0;
-          return AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text('Return ${item['name'] ?? 'Item'}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(children: [
-                  const Text('Units: '),
-                  IconButton.filledTonal(onPressed: () => setD(() => qty = (qty - 1).clamp(1, maxUnits)), icon: const Icon(Icons.remove)),
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('$qty / $maxUnits', style: const TextStyle(fontWeight: FontWeight.bold))),
-                  IconButton.filledTonal(onPressed: () => setD(() => qty = (qty + 1).clamp(1, maxUnits)), icon: const Icon(Icons.add)),
-                ]),
-                const SizedBox(height: 8),
-                Text('Refund: Rs. ${_money.format(estRefund)}', style: const TextStyle(color: AppColors.ok, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Reason for return')),
-                CheckboxListTile(value: restock, onChanged: (v) => setD(() => restock = v ?? true), title: const Text('Return to saleable stock', style: TextStyle(fontSize: 13)), contentPadding: EdgeInsets.zero),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              FilledButton(
-                onPressed: () async {
-                  await LocalDb.instance.recordReturn(
-                    saleUuid: sale['client_uuid'].toString(),
-                    invoiceRef: sale['server_ref']?.toString() ?? 'LOCAL-${sale['id']}',
-                    medicineId: (item['medicine_id'] as int?) ?? 0,
-                    itemName: (item['name'] ?? 'Item').toString(),
-                    qtyBase: qty,
-                    refund: estRefund,
-                    reason: reasonCtrl.text.trim().isEmpty ? 'Customer return' : reasonCtrl.text.trim(),
-                    restock: restock,
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  await _load();
-                  await widget.onChanged();
-                  if (mounted) showAppToast(context, 'Return saved${restock ? ' & stock restored' : ''}.');
-                },
-                style: FilledButton.styleFrom(backgroundColor: AppColors.bad, foregroundColor: Colors.white),
-                child: const Text('Confirm Return'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+  Future<void> _openReturnDialog(Map<String, dynamic> sale) async {
+    final invoice = sale['server_ref']?.toString() ?? '';
+    final sync = SyncService.instance;
+    if (sale['status'] != 'SYNCED' || invoice.isEmpty || sync.offlineDemo) {
+      showAppToast(context, 'Sync this bill to the server first. Returns need internet.', isError: true);
+      return;
+    }
+    final done = await showDialog<bool>(context: context, builder: (_) => ReturnDialog(sale: sale, invoice: invoice));
+    if (done == true) {
+      await sync.refreshCatalog();
+      await _load();
+      await widget.onChanged();
+    }
   }
 
   @override

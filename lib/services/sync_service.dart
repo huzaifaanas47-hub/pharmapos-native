@@ -375,6 +375,29 @@ class SyncService {
     }
   }
 
+  /// Bill lines straight from the server, so refunds use the real price of each line.
+  Future<Map<String, dynamic>> fetchBill(String invoice) async {
+    await _refreshSession();
+    final res = await http.get(Uri.parse('$serverUrl/api/bill?invoice=${Uri.encodeQueryComponent(invoice)}'), headers: _headers()).timeout(const Duration(seconds: 15));
+    return _readJson(res);
+  }
+
+  Future<Map<String, dynamic>> sendReturn(Map<String, dynamic> body) async {
+    final res = await http.post(Uri.parse('$serverUrl/api/returns'), headers: _headers(json: true), body: jsonEncode(body)).timeout(const Duration(seconds: 20));
+    return _readJson(res);
+  }
+
+  Map<String, dynamic> _readJson(http.Response res) {
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(res.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw 'The server did not answer correctly. Check that the website is updated.';
+    }
+    if (res.statusCode != 200 || data['ok'] != true) throw (data['error'] ?? 'Request failed').toString();
+    return data;
+  }
+
   Future<String?> postDirect(String path, Map<String, dynamic> body) async {
     if (offlineDemo || serverUrl.isEmpty || (!isOnline && !await probe())) return null;
     try {
