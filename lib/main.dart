@@ -12,6 +12,7 @@ import 'screens/inventory_screen.dart';
 import 'screens/receiving_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/scanner.dart';
+import 'screens/patients_screen.dart';
 import 'services/sync_service.dart';
 import 'theme.dart';
 import 'utils/export_util.dart';
@@ -332,6 +333,7 @@ class _HomeShellState extends State<HomeShell> {
       ComplianceScreen(onSync: _manualSync, onChanged: _refresh),
       const ReportsScreen(),
       SettingsScreen(onChanged: _refresh),
+      PatientsScreen(store: sync.storeName, onSell: () => _go(1)),
     ];
     final items = const [
       (Icons.dashboard_outlined, Icons.dashboard, 'Dashboard'),
@@ -343,6 +345,7 @@ class _HomeShellState extends State<HomeShell> {
       (Icons.shield_outlined, Icons.shield, 'Compliance'),
       (Icons.analytics_outlined, Icons.analytics, 'Reports'),
       (Icons.settings_outlined, Icons.settings, 'Settings'),
+      (Icons.people_outline, Icons.people, 'Patients'),
     ];
 
     final statusColor = sync.isSyncing ? AppColors.accent : (sync.isOnline && !sync.offlineDemo ? AppColors.ok : AppColors.warn);
@@ -578,6 +581,16 @@ class _PosScreenState extends State<PosScreen> {
         _customers = custs;
         _qps = qps;
       });
+      final pending = PatientsScreen.pending;
+      PatientsScreen.pending = {};
+      for (final m in rows.where((m) => pending.containsKey(m['id']))) {
+        final stock = (m['stock'] as int?) ?? 0;
+        final want = pending[m['id']]!;
+        for (var n = 0; n < want && (n == 0 || n < stock); n++) {
+          _quickAdd(m);
+        }
+        if (want > stock) showAppToast(context, '${m['name']}: only $stock in stock');
+      }
     }
   }
 
