@@ -215,10 +215,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               for (final e in byCo)
                                 Card(
                                   margin: const EdgeInsets.only(bottom: 8),
-                                  child: ListTile(
+                                  child: ExpansionTile(
                                     leading: CircleAvatar(backgroundColor: AppColors.indigo.withOpacity(0.18), child: const Icon(Icons.business_outlined, color: AppColors.indigo, size: 18)),
                                     title: Text(e.key.isEmpty ? 'General' : e.key, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                    subtitle: Text(() {
+                                      final old = (_report['previous_by_company'] as Map<String, double>?)?[e.key] ?? 0;
+                                      if (old <= 0) return 'No sales the month before';
+                                      final change = (e.value - old) * 100 / old;
+                                      return '${change >= 0 ? '+' : ''}${change.toStringAsFixed(0)}% vs the month before';
+                                    }()),
                                     trailing: Text('Rs. ${_money.format(e.value)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.accent)),
+                                    children: [
+                                      for (final p in ((_report['company_products'] as Map<String, Map<String, double>>?)?[e.key] ?? {}).entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+                                        ListTile(dense: true, title: Text(p.key), trailing: Text('Rs. ${_money.format(p.value)}')),
+                                    ],
                                   ),
                                 ),
                           ],

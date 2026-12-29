@@ -846,7 +846,8 @@ class LocalDb {
   }
 
   /* ---------------- REPORTS & BACKUP ---------------- */
-  Future<Map<String, dynamic>> profitReport(String monthPrefix) async {
+  Future<Map<String, dynamic>> profitReport(String monthPrefix, {bool compare = true}) async {
+    final products = <String, Map<String, double>>{};
     final d = await db;
     final sales = await d.query('sync_queue');
     final meds = {for (final m in await d.query('medicines')) _asInt(m['id']): m};
@@ -879,6 +880,8 @@ class LocalDb {
           final rev = unitMrp * baseQty;
           byCompany[co] = (byCompany[co] ?? 0) + rev;
           topMeds[nm] = (topMeds[nm] ?? 0) + rev;
+          final own = products.putIfAbsent(co, () => <String, double>{});
+          own[nm] = (own[nm] ?? 0) + rev;
         }
       } catch (_) {}
     }
@@ -888,7 +891,16 @@ class LocalDb {
       if (e['spent_on'].toString().startsWith(monthPrefix)) expenses += _asDouble(e['amount']);
     }
 
+    var previous = <String, double>{};
+    final month = DateTime.tryParse('$monthPrefix-01');
+    if (compare && month != null) {
+      final before = DateTime(month.year, month.month - 1).toIso8601String().substring(0, 7);
+      previous = (await profitReport(before, compare: false))['by_company'] as Map<String, double>;
+    }
+
     return {
+      'company_products': products,
+      'previous_by_company': previous,
       'sales': totalSales,
       'cost': estCost,
       'gross': totalSales - estCost,
