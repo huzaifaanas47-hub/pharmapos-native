@@ -199,7 +199,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                              Text('v3.5 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
+                              Text('v3.6 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
                             ],
                           ),
                         ),
@@ -409,8 +409,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
-    final wide = w >= 960;
-    final railMode = w >= 680;
+    final desktop = w >= 1080;
+    final tablet = w >= 680 && !desktop;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surface = Theme.of(context).colorScheme.surface;
 
@@ -427,92 +427,290 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       PatientsScreen(store: sync.storeName, onSell: () => _go(1)),
     ];
     final items = const [
-      (Icons.dashboard_outlined, Icons.dashboard, 'Dashboard'),
-      (Icons.point_of_sale_outlined, Icons.point_of_sale, 'POS'),
-      (Icons.receipt_long_outlined, Icons.receipt_long, 'Bills'),
-      (Icons.inventory_2_outlined, Icons.inventory_2, 'Items'),
-      (Icons.download_outlined, Icons.download, 'Receive'),
-      (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Accounts'),
-      (Icons.shield_outlined, Icons.shield, 'Compliance'),
-      (Icons.analytics_outlined, Icons.analytics, 'Reports'),
-      (Icons.settings_outlined, Icons.settings, 'Settings'),
-      (Icons.people_outline, Icons.people, 'Patients'),
+      (Icons.dashboard_outlined, Icons.dashboard, 'Dashboard', 'Home', 'MAIN'),
+      (Icons.point_of_sale_outlined, Icons.point_of_sale, 'POS Counter', 'POS', 'MAIN'),
+      (Icons.receipt_long_outlined, Icons.receipt_long, 'Bills & Returns', 'Bills', 'MAIN'),
+      (Icons.people_outline, Icons.people, 'Patients', 'Rx', 'MAIN'),
+      (Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Accounts & Udhar', 'Udhar', 'MAIN'),
+      (Icons.download_outlined, Icons.download, 'Stock Receiving', 'Stock', 'ITEMS & STOCK'),
+      (Icons.inventory_2_outlined, Icons.inventory_2, 'Items & Batches', 'Items', 'ITEMS & STOCK'),
+      (Icons.shield_outlined, Icons.shield, 'Compliance & Sync', 'Rules', 'COMPLIANCE'),
+      (Icons.analytics_outlined, Icons.analytics, 'Reports & P&L', 'Stats', 'COMPLIANCE'),
+      (Icons.settings_outlined, Icons.settings, 'Settings', 'Setup', 'SYSTEM'),
     ];
+    // Map visual sidebar order back to `pages` array indices cleanly.
+    const pageIdx = [0, 1, 2, 9, 5, 4, 3, 6, 7, 8];
+    final activeVisual = pageIdx.indexOf(_tab).clamp(0, items.length - 1);
 
     final statusColor = sync.sessionExpired
         ? AppColors.bad
         : (sync.isSyncing ? AppColors.accent : (sync.isOnline && !sync.offlineDemo ? AppColors.ok : AppColors.warn));
-    final statusText = sync.sessionExpired
-        ? 'Sign in'
-        : (sync.isSyncing ? 'Syncing…' : (sync.offlineDemo ? 'Demo' : (sync.isOnline ? 'Online' : 'Offline')));
+    final statusText = sync.syncStatusLabel;
     final planBadge = sync.planBadgeText;
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: surface,
-        surfaceTintColor: Colors.transparent,
-        title: Row(
-          children: [
-            const AppLogo(size: 32, radius: 9),
-            const SizedBox(width: 10),
-            Flexible(child: Text('${sync.storeName} • ${items[_tab].$3}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-            if (wide && planBadge.isNotEmpty) ...[
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(color: AppColors.indigo.withOpacity(0.18), borderRadius: BorderRadius.circular(99), border: Border.all(color: AppColors.indigo.withOpacity(0.45))),
-                child: Text(planBadge, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFC4B5FD) : AppColors.indigo)),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: Platform.isAndroid ? 'Use as scanner' : 'Connect phone scanner',
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: () => Platform.isAndroid
-                ? Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PhoneScannerPage()))
-                : ScanHost.show(context),
-          ),
-          InkWell(
-            borderRadius: BorderRadius.circular(99),
-            onTap: sync.sessionExpired ? _showReconnectDialog : _manualSync,
+    Widget sidebarItem(int vis) {
+      final it = items[vis];
+      final target = pageIdx[vis];
+      final selected = _tab == target;
+      final badgeCount = target == 6 ? (_pending + _errors) : 0;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        child: Material(
+          color: selected ? AppColors.accent.withOpacity(isDark ? 0.16 : 0.12) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _go(target),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: selected ? Border.all(color: AppColors.accent.withOpacity(0.45)) : null,
+              ),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(sync.sessionExpired ? Icons.lock_reset : Icons.circle, size: sync.sessionExpired ? 13 : 8, color: statusColor),
-                  const SizedBox(width: 6),
-                  Text(statusText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: statusColor)),
+                  Icon(selected ? it.$2 : it.$1, size: 19, color: selected ? AppColors.accent : (isDark ? Colors.white70 : Colors.black54)),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(
+                      it.$3,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected ? (isDark ? Colors.white : Colors.black87) : (isDark ? Colors.white70 : Colors.black87),
+                      ),
+                    ),
+                  ),
+                  if (badgeCount > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (_errors > 0 ? AppColors.bad : AppColors.warn).withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: _errors > 0 ? AppColors.bad : AppColors.warn),
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
-          const SizedBox(width: 4),
-          if (_pending > 0 || _errors > 0)
-            InkWell(
-              borderRadius: BorderRadius.circular(99),
-              onTap: () => _go(6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(color: (_errors > 0 ? AppColors.bad : AppColors.warn).withOpacity(0.15), borderRadius: BorderRadius.circular(99)),
-                child: Text('${_pending + _errors}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _errors > 0 ? AppColors.bad : AppColors.warn)),
+        ),
+      );
+    }
+
+    Widget buildSidebar() {
+      final groupsSeen = <String>{};
+      return Container(
+        width: 232,
+        decoration: BoxDecoration(
+          color: surface,
+          border: Border(right: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.18))),
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+              child: Row(
+                children: [
+                  const AppLogo(size: 38, radius: 10),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(sync.storeName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5)),
+                        Text(sync.fullName.isNotEmpty ? sync.fullName : sync.username, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: Theme.of(context).textTheme.bodySmall?.color)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          IconButton(
-            tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-            onPressed: () {
-              AppColors.themeMode.value = isDark ? ThemeMode.light : ThemeMode.dark;
-            },
-            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-          ),
-          IconButton(tooltip: 'Sync Now', onPressed: sync.isSyncing ? null : _manualSync, icon: const Icon(Icons.sync)),
-          const SizedBox(width: 4),
-        ],
-      ),
-      drawer: railMode
+            if (planBadge.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: AppColors.indigo.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.indigo.withOpacity(0.35)),
+                  ),
+                  child: Text(planBadge, textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? const Color(0xFFC4B5FD) : AppColors.indigo)),
+                ),
+              ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                children: [
+                  for (var vis = 0; vis < items.length; vis++) ...[
+                    if (groupsSeen.add(items[vis].$5))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 12, 14, 4),
+                        child: Text(
+                          items[vis].$5,
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.75)),
+                        ),
+                      ),
+                    sidebarItem(vis),
+                  ],
+                ],
+              ),
+            ),
+            Container(
+              margin: const EdgeInsets.all(10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.field : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Theme.of(context).dividerColor.withOpacity(0.25)),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 15,
+                    backgroundColor: AppColors.accent.withOpacity(0.2),
+                    child: Text((sync.fullName.isNotEmpty ? sync.fullName : sync.username).characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.accent, fontSize: 13)),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(sync.role, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        Text(statusText, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: statusColor, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Sync Now',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: sync.isSyncing ? null : _manualSync,
+                    icon: const Icon(Icons.sync, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: desktop
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(56),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                decoration: BoxDecoration(
+                  color: surface,
+                  border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.18))),
+                ),
+                child: Row(
+                  children: [
+                    Text(items[activeVisual].$3, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Connect phone scanner',
+                      icon: const Icon(Icons.qr_code_scanner, size: 20),
+                      onPressed: () => ScanHost.show(context),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: sync.sessionExpired ? _showReconnectDialog : _manualSync,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (sync.isSyncing)
+                              SizedBox(width: 11, height: 11, child: CircularProgressIndicator(strokeWidth: 2, color: statusColor))
+                            else
+                              Icon(sync.sessionExpired ? Icons.lock_reset : Icons.circle, size: sync.sessionExpired ? 13 : 8, color: statusColor),
+                            const SizedBox(width: 6),
+                            Text(statusText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: statusColor)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_pending > 0 || _errors > 0) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(99),
+                        onTap: () => _go(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(color: (_errors > 0 ? AppColors.bad : AppColors.warn).withOpacity(0.16), borderRadius: BorderRadius.circular(99)),
+                          child: Text('${_pending + _errors} pending', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _errors > 0 ? AppColors.bad : AppColors.warn)),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: isDark ? 'Light Mode' : 'Dark Mode',
+                      onPressed: () => AppColors.themeMode.value = isDark ? ThemeMode.light : ThemeMode.dark,
+                      icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20),
+                    ),
+                    IconButton(
+                      tooltip: 'Sync Now',
+                      onPressed: sync.isSyncing ? null : _manualSync,
+                      icon: const Icon(Icons.sync, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : AppBar(
+              backgroundColor: surface,
+              surfaceTintColor: Colors.transparent,
+              title: Row(
+                children: [
+                  const AppLogo(size: 30, radius: 9),
+                  const SizedBox(width: 10),
+                  Flexible(child: Text('${sync.storeName} • ${items[activeVisual].$4}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  tooltip: Platform.isAndroid ? 'Use as scanner' : 'Connect phone scanner',
+                  icon: const Icon(Icons.qr_code_scanner),
+                  onPressed: () => Platform.isAndroid
+                      ? Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PhoneScannerPage()))
+                      : ScanHost.show(context),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: sync.sessionExpired ? _showReconnectDialog : _manualSync,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(sync.sessionExpired ? Icons.lock_reset : Icons.circle, size: sync.sessionExpired ? 13 : 8, color: statusColor),
+                        const SizedBox(width: 5),
+                        Text(statusText, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: statusColor)),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                  onPressed: () => AppColors.themeMode.value = isDark ? ThemeMode.light : ThemeMode.dark,
+                  icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                ),
+                IconButton(tooltip: 'Sync Now', onPressed: sync.isSyncing ? null : _manualSync, icon: const Icon(Icons.sync)),
+              ],
+            ),
+      drawer: (desktop || tablet)
           ? null
           : Drawer(
               backgroundColor: surface,
@@ -528,16 +726,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     Expanded(
                       child: ListView(
                         children: [
-                          for (var i = 0; i < items.length; i++)
+                          for (var vis = 0; vis < items.length; vis++)
                             ListTile(
-                              selected: _tab == i,
+                              selected: _tab == pageIdx[vis],
                               selectedTileColor: AppColors.accent.withOpacity(0.12),
-                              leading: Icon(items[i].$1, color: _tab == i ? AppColors.accent : null),
-                              title: Text(items[i].$3, style: TextStyle(fontWeight: _tab == i ? FontWeight.bold : FontWeight.normal)),
-                              trailing: (i == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}')) : null,
+                              leading: Icon(items[vis].$1, color: _tab == pageIdx[vis] ? AppColors.accent : null),
+                              title: Text(items[vis].$3, style: TextStyle(fontWeight: _tab == pageIdx[vis] ? FontWeight.bold : FontWeight.normal)),
+                              trailing: (pageIdx[vis] == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}')) : null,
                               onTap: () {
                                 Navigator.pop(context);
-                                _go(i);
+                                _go(pageIdx[vis]);
                               },
                             ),
                         ],
@@ -576,22 +774,25 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           Expanded(
             child: Row(
               children: [
-                if (railMode)
+                if (desktop)
+                  buildSidebar()
+                else if (tablet)
                   SingleChildScrollView(
                     child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height - 56),
+                      constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height - 60),
                       child: IntrinsicHeight(
                         child: NavigationRail(
+                          minWidth: 78,
                           backgroundColor: surface,
-                          selectedIndex: _tab,
-                          onDestinationSelected: _go,
+                          selectedIndex: activeVisual,
+                          onDestinationSelected: (vis) => _go(pageIdx[vis]),
                           labelType: NavigationRailLabelType.all,
                           destinations: [
-                            for (var i = 0; i < items.length; i++)
+                            for (var vis = 0; vis < items.length; vis++)
                               NavigationRailDestination(
-                                icon: (i == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}'), child: Icon(items[i].$1)) : Icon(items[i].$1),
-                                selectedIcon: Icon(items[i].$2),
-                                label: Text(items[i].$3, style: const TextStyle(fontSize: 10.5)),
+                                icon: (pageIdx[vis] == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}'), child: Icon(items[vis].$1)) : Icon(items[vis].$1),
+                                selectedIcon: Icon(items[vis].$2),
+                                label: Text(items[vis].$4, style: const TextStyle(fontSize: 11)),
                               ),
                           ],
                         ),
@@ -604,7 +805,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
         ],
       ),
-      bottomNavigationBar: railMode
+      bottomNavigationBar: (desktop || tablet)
           ? null
           : NavigationBar(
               backgroundColor: surface,
@@ -659,7 +860,6 @@ class _PosScreenState extends State<PosScreen> {
   final _money = NumberFormat('#,##0.00');
   List<Map<String, dynamic>> _meds = [];
   List<Map<String, dynamic>> _customers = [];
-  List<Map<String, dynamic>> _qps = [];
   final List<_CartLine> _cart = [];
   final List<_HeldBill> _held = [];
   int? _customerId;
@@ -671,8 +871,13 @@ class _PosScreenState extends State<PosScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.dataVersion.addListener(_onRemoteChange);
     _load();
     ScanHost.onCode = _onPhoneScan;
+  }
+
+  void _onRemoteChange() {
+    if (mounted) _load();
   }
 
   Future<String> _onPhoneScan(String raw) async {
@@ -688,6 +893,7 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onRemoteChange);
     if (ScanHost.onCode == _onPhoneScan) ScanHost.onCode = null;
     _searchFocus.dispose();
     _searchCtrl.dispose();
@@ -700,12 +906,10 @@ class _PosScreenState extends State<PosScreen> {
   Future<void> _load() async {
     final rows = await LocalDb.instance.getMedicines(query: _searchCtrl.text);
     final custs = await LocalDb.instance.getCustomers();
-    final qps = await LocalDb.instance.getQualifiedPersons();
     if (mounted) {
       setState(() {
         _meds = rows;
         _customers = custs;
-        _qps = qps;
       });
       final pending = PatientsScreen.pending;
       PatientsScreen.pending = {};
@@ -1716,7 +1920,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.5.0 — PC & Android Suite')),
+              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.6.0 — PC & Android Suite')),
               if (s.planBadgeText.isNotEmpty) ListTile(leading: const Icon(Icons.verified_outlined, color: AppColors.ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
               if (s.referralCode.isNotEmpty)
                 ListTile(

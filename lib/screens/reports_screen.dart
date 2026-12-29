@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../db/local_db.dart';
 import '../theme.dart';
+import '../services/sync_service.dart';
 import '../utils/export_util.dart';
 
 class ReportsScreen extends StatefulWidget {
@@ -23,7 +24,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.dataVersion.addListener(_onRemoteChange);
     _load();
+  }
+
+  void _onRemoteChange() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onRemoteChange);
+    super.dispose();
   }
 
   Future<void> _load() async {

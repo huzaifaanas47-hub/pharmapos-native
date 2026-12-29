@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
@@ -35,12 +36,17 @@ class SyncService {
 
   final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _sub;
-  Timer? _timer;
+  Timer? _pollTimer;
   bool isSyncing = false;
+  bool _checkingVersion = false;
   bool isOnline = true;
   bool sessionExpired = false;
   bool autoSync = true;
+  bool _supportsSyncVersion = true;
+  int _ticks = 0;
+  String _lastServerVersion = '';
   String? lastSyncAt;
+  DateTime? lastSyncTime;
   String? lastSyncMessage;
   String serverUrl = '';
   String username = '';
@@ -56,6 +62,10 @@ class SyncService {
   String _cookie = '';
   String _csrf = '';
 
+  /// Incremented every time fresh data is pulled from the web DB (or pushed).
+  /// Every screen listens to this so changes on the web appear LIVE on PC & Android.
+  final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
+
   final List<void Function()> _listeners = [];
   void addListener(void Function() cb) => _listeners.add(cb);
   void removeListener(void Function() cb) => _listeners.remove(cb);
@@ -63,6 +73,10 @@ class SyncService {
     for (final cb in List.of(_listeners)) {
       cb();
     }
+  }
+
+  void _bumpDataVersion() {
+    dataVersion.value++;
   }
 
   Future<void> init() async {
@@ -80,8 +94,10 @@ class SyncService {
     autoSync = prefs.getBool('auto_sync') ?? true;
     _cookie = prefs.getString('session_cookie') ?? '';
     _csrf = prefs.getString('csrf_token') ?? '';
+    _lastServerVersion = prefs.getString('last_server_version') ?? '';
     lastSyncAt = prefs.getString('last_sync_at');
     lastSyncMessage = prefs.getString('last_sync_msg');
+    if (lastSyncAt != null) lastSyncTime = DateTime.tryParse(lastSyncAt!);
 
     try {
       final conn = await _connectivity.checkConnectivity();
@@ -96,13 +112,73 @@ class SyncService {
       final cameBack = !isOnline && nowOnline;
       isOnline = nowOnline;
       _notify();
-      if (cameBack && autoSync && isLoggedIn && !offlineDemo && !sessionExpired) syncAll();
+      if (cameBack && autoSync && isLoggedIn && !offlineDemo && !sessionExpired) {
+        syncAll();
+      }
     });
 
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) {
-      if (autoSync && isLoggedIn && !offlineDemo && !sessionExpired && !isSyncing) syncAll();
+    // Fast lightweight live-change detector: checks a ~70-byte fingerprint every 6 seconds.
+    // The instant anything changes on the web DB, it pulls fresh data and refreshes every screen.
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!autoSync || !isLoggedIn || offlineDemo || sessionExpired || isSyncing) return;
+      _ticks++;
+      _smartCheckForChanges();
     });
+  }
+
+  Future<void> _smartCheckForChanges() async {
+    if (_checkingVersion || isSyncing) return;
+    _checkingVersion = true;
+    try {
+      // Push immediately if any local items are waiting.
+      final pending = await LocalDb.instance.pendingCount();
+      if (pending > 0) {
+        await syncAll();
+        return;
+      }
+
+      if (_supportsSyncVersion) {
+        final res = await http
+            .get(Uri.parse('$serverUrl/api/sync-version'), headers: _headers())
+            .timeout(const Duration(seconds: 8));
+        _captureCookie(res);
+        if (res.statusCode == 404) {
+          // Older web backend without /api/sync-version: fall back to polling every 24s.
+          _supportsSyncVersion = false;
+          await syncAll();
+          return;
+        }
+        if (res.statusCode == 401) {
+          sessionExpired = true;
+          _notify();
+          return;
+        }
+        if (res.statusCode == 200) {
+          final data = _safeJson(res.body);
+          if (data != null && data['ok'] == true) {
+            isOnline = true;
+            sessionExpired = false;
+            final remoteVer = (data['version'] ?? '').toString();
+            if (remoteVer.isNotEmpty && remoteVer != _lastServerVersion) {
+              _lastServerVersion = remoteVer;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString('last_server_version', remoteVer);
+              await syncAll(forcePull: true);
+            } else {
+              _notify();
+            }
+          }
+        }
+      } else if (_ticks % 4 == 0) {
+        // Fallback when server lacks /api/sync-version: sync every 24 seconds.
+        await syncAll();
+      }
+    } catch (_) {
+      // Transient blip — keep UI calm and retry on next tick.
+    } finally {
+      _checkingVersion = false;
+    }
   }
 
   Future<void> setAutoSync(bool value) async {
@@ -119,6 +195,20 @@ class SyncService {
       storeName = name.trim();
       _notify();
     }
+  }
+
+  String get syncStatusLabel {
+    if (sessionExpired) return 'Sign in';
+    if (isSyncing) return 'Syncing…';
+    if (offlineDemo) return 'Demo';
+    if (!isOnline) return 'Offline';
+    if (lastSyncTime == null) return 'Online';
+    final diff = DateTime.now().difference(lastSyncTime!).inSeconds;
+    if (diff < 12) return 'Live';
+    if (diff < 60) return 'Live • ${diff}s';
+    final mins = diff ~/ 60;
+    if (mins < 60) return 'Synced ${mins}m';
+    return 'Online';
   }
 
   String get planBadgeText {
@@ -185,13 +275,21 @@ class SyncService {
     trialEndsAt = '';
     referralCode = 'DEM1234';
     await LocalDb.instance.seedDemoCatalog();
-    await LocalDb.instance.saveStoreSettings({'store_name': storeName, 'address': 'Main Market, Lahore', 'phone': '0300-1234567', 'drug_license_no': 'DL-DEMO-01', 'license_expiry': '2028-12-31', 'license_type': 'FORM_9_PHARMACY'});
+    await LocalDb.instance.saveStoreSettings({
+      'store_name': storeName,
+      'address': 'Main Market, Lahore',
+      'phone': '0300-1234567',
+      'drug_license_no': 'DL-DEMO-01',
+      'license_expiry': '2028-12-31',
+      'license_type': 'FORM_9_PHARMACY'
+    });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('offline_demo', true);
     await prefs.setString('username', username);
     await prefs.setString('full_name', fullName);
     await prefs.setString('store_name', storeName);
     await prefs.setString('referral_code', referralCode);
+    _bumpDataVersion();
     _notify();
   }
 
@@ -202,10 +300,10 @@ class SyncService {
     }
     try {
       _cookie = '';
-      var getRes = await http.get(Uri.parse('$base/login')).timeout(const Duration(seconds: 15));
+      var getRes = await http.get(Uri.parse('$base/login')).timeout(const Duration(seconds: 12));
       if (getRes.statusCode == 404 && !base.endsWith('/index.php')) {
         final withIndex = '$base/index.php';
-        final retryRes = await http.get(Uri.parse('$withIndex/login')).timeout(const Duration(seconds: 15));
+        final retryRes = await http.get(Uri.parse('$withIndex/login')).timeout(const Duration(seconds: 12));
         if (retryRes.statusCode == 200) {
           base = withIndex;
           getRes = retryRes;
@@ -222,7 +320,7 @@ class SyncService {
         ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
         ..headers['Cookie'] = _cookie
         ..bodyFields = {'_csrf': formCsrf, 'username': user.trim(), 'password': password};
-      final streamed = await client.send(req).timeout(const Duration(seconds: 15));
+      final streamed = await client.send(req).timeout(const Duration(seconds: 12));
       final postRes = await http.Response.fromStream(streamed);
       client.close();
       _captureCookie(postRes);
@@ -231,7 +329,7 @@ class SyncService {
         return 'Login failed (HTTP ${postRes.statusCode}).';
       }
 
-      final sessRes = await http.get(Uri.parse('$base/api/session'), headers: _headers()).timeout(const Duration(seconds: 15));
+      final sessRes = await http.get(Uri.parse('$base/api/session'), headers: _headers()).timeout(const Duration(seconds: 12));
       if (sessRes.statusCode == 403) {
         final b = _safeJson(sessRes.body);
         return (b?['error'] ?? 'Subscription expired or suspended.').toString();
@@ -254,6 +352,7 @@ class SyncService {
       offlineDemo = false;
       sessionExpired = false;
       isOnline = true;
+      _supportsSyncVersion = true;
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('server_url', serverUrl);
@@ -269,8 +368,7 @@ class SyncService {
       await prefs.setString('session_cookie', _cookie);
       await prefs.setString('csrf_token', _csrf);
 
-      // Push any queued offline records and pull latest catalog & snapshot immediately
-      await syncAll();
+      await syncAll(forcePull: true);
       _notify();
       return null;
     } catch (e) {
@@ -281,6 +379,7 @@ class SyncService {
   Future<void> logout() async {
     _cookie = '';
     _csrf = '';
+    _lastServerVersion = '';
     offlineDemo = false;
     sessionExpired = false;
     username = '';
@@ -292,6 +391,7 @@ class SyncService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
+    await prefs.remove('last_server_version');
     await prefs.setBool('offline_demo', false);
     _notify();
   }
@@ -300,7 +400,7 @@ class SyncService {
   Future<bool?> _refreshSession() async {
     if (serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
-      final res = await http.get(Uri.parse('$serverUrl/api/session'), headers: _headers()).timeout(const Duration(seconds: 12));
+      final res = await http.get(Uri.parse('$serverUrl/api/session'), headers: _headers()).timeout(const Duration(seconds: 10));
       _captureCookie(res);
       isOnline = true;
       if (res.statusCode == 401) {
@@ -345,7 +445,7 @@ class SyncService {
   Future<bool> refreshCatalog() async {
     if (offlineDemo || serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
-      final res = await http.get(Uri.parse('$serverUrl/api/catalog'), headers: _headers()).timeout(const Duration(seconds: 25));
+      final res = await http.get(Uri.parse('$serverUrl/api/catalog'), headers: _headers()).timeout(const Duration(seconds: 20));
       if (res.statusCode == 401) {
         sessionExpired = true;
         return false;
@@ -353,7 +453,9 @@ class SyncService {
       if (res.statusCode != 200) return false;
       final data = _safeJson(res.body);
       if (data == null || data['ok'] != true || data['items'] is! List) return false;
-      await LocalDb.instance.replaceMedicines((data['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList());
+      await LocalDb.instance.replaceMedicines(
+        (data['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+      );
       if (data['store'] is Map) {
         final st = Map<String, dynamic>.from(data['store'] as Map);
         await LocalDb.instance.saveStoreSettings(st);
@@ -361,18 +463,24 @@ class SyncService {
         if (sn.isNotEmpty) storeName = sn;
       }
       if (data['qps'] is List) {
-        await LocalDb.instance.replaceQualifiedPersons((data['qps'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList());
+        await LocalDb.instance.replaceQualifiedPersons(
+          (data['qps'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+        );
       }
       if (data['customers'] is List) {
-        await LocalDb.instance.mergeServerCustomers((data['customers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList());
+        await LocalDb.instance.mergeServerCustomers(
+          (data['customers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+        );
       }
       if (data['suppliers'] is List) {
-        await LocalDb.instance.replaceSuppliers((data['suppliers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList());
+        await LocalDb.instance.replaceSuppliers(
+          (data['suppliers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
+        );
       }
       isOnline = true;
-      // Pull full snapshot (bills, returns, udhar balances, suppliers, store). Don't fail catalog sync if snapshot 404s.
+      // Full snapshot (bills, returns, live Udhar balances, suppliers, store).
       try {
-        final snap = await http.get(Uri.parse('$serverUrl/api/snapshot'), headers: _headers()).timeout(const Duration(seconds: 30));
+        final snap = await http.get(Uri.parse('$serverUrl/api/snapshot'), headers: _headers()).timeout(const Duration(seconds: 20));
         serverOutdated = snap.statusCode == 404;
         if (snap.statusCode == 200) {
           final all = _safeJson(snap.body);
@@ -383,9 +491,25 @@ class SyncService {
           }
         }
       } catch (_) {}
-      lastSyncAt = DateTime.now().toIso8601String();
+      lastSyncTime = DateTime.now();
+      lastSyncAt = lastSyncTime!.toIso8601String();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_sync_at', lastSyncAt!);
+      // Store latest server version hash right after pulling so next 6s poll won't double-fetch.
+      if (_supportsSyncVersion) {
+        try {
+          final vr = await http.get(Uri.parse('$serverUrl/api/sync-version'), headers: _headers()).timeout(const Duration(seconds: 6));
+          if (vr.statusCode == 200) {
+            final vd = _safeJson(vr.body);
+            final v = (vd?['version'] ?? '').toString();
+            if (v.isNotEmpty) {
+              _lastServerVersion = v;
+              await prefs.setString('last_server_version', v);
+            }
+          }
+        } catch (_) {}
+      }
+      _bumpDataVersion();
       return true;
     } catch (_) {
       return false;
@@ -398,9 +522,14 @@ class SyncService {
       final state = await _refreshSession();
       if (state == false) return 'Session expired. Reconnect to save on server.';
       if (state == null) return 'Server unreachable right now.';
-      final res = await http.post(Uri.parse('$serverUrl$path'), headers: _headers(json: true), body: jsonEncode(body)).timeout(const Duration(seconds: 15));
+      final res = await http
+          .post(Uri.parse('$serverUrl$path'), headers: _headers(json: true), body: jsonEncode(body))
+          .timeout(const Duration(seconds: 15));
       final data = _safeJson(res.body);
-      if (res.statusCode == 200 && data?['ok'] == true) return null;
+      if (res.statusCode == 200 && data?['ok'] == true) {
+        _bumpDataVersion();
+        return null;
+      }
       return (data?['error'] ?? 'Request failed (HTTP ${res.statusCode})').toString();
     } catch (e) {
       return e.toString();
@@ -422,17 +551,16 @@ class SyncService {
     if (serverUrl.isEmpty) return null;
     try {
       final root = serverUrl.replaceAll(RegExp(r'/index\.php$'), '');
-      final res = await http.get(Uri.parse('$root/mobile.php?${isWindows ? 'pc=1' : 'update=1'}')).timeout(const Duration(seconds: 12));
+      final res = await http.get(Uri.parse('$root/mobile.php?${isWindows ? 'pc=1' : 'update=1'}')).timeout(const Duration(seconds: 10));
       return res.statusCode == 200 ? _safeJson(res.body) : null;
     } catch (_) {
       return null;
     }
   }
 
-  Future<SyncResult> syncAll() async {
+  Future<SyncResult> syncAll({bool forcePull = false}) async {
     if (offlineDemo) return const SyncResult(message: 'Offline Demo Mode (local SQLite only).');
     if (isSyncing) return const SyncResult(message: 'Sync already in progress…');
-    // Always attempt HTTP directly — connectivity_plus frequently reports false offline on Windows Ethernet/VPN.
 
     isSyncing = true;
     _notify();
@@ -453,7 +581,9 @@ class SyncService {
         final uuid = row['client_uuid'].toString();
         final localId = row['local_med_id'] as int;
         try {
-          final res = await http.post(Uri.parse('$serverUrl/api/medicines'), headers: _headers(json: true), body: row['payload'].toString()).timeout(const Duration(seconds: 20));
+          final res = await http
+              .post(Uri.parse('$serverUrl/api/medicines'), headers: _headers(json: true), body: row['payload'].toString())
+              .timeout(const Duration(seconds: 15));
           if (res.statusCode == 401) {
             sessionExpired = true;
             return const SyncResult(sessionExpired: true, message: 'Session expired while syncing.');
@@ -473,7 +603,13 @@ class SyncService {
 
       for (final c in await LocalDb.instance.getCustomers(syncStatus: 'PENDING')) {
         try {
-          final res = await http.post(Uri.parse('$serverUrl/api/customers'), headers: _headers(json: true), body: jsonEncode({'name': c['name'], 'phone': c['phone']})).timeout(const Duration(seconds: 15));
+          final res = await http
+              .post(
+                Uri.parse('$serverUrl/api/customers'),
+                headers: _headers(json: true),
+                body: jsonEncode({'name': c['name'], 'phone': c['phone']}),
+              )
+              .timeout(const Duration(seconds: 12));
           final body = _safeJson(res.body);
           if (res.statusCode == 200 && body?['ok'] == true) {
             await LocalDb.instance.markCustomerSynced(c['id'] as int, int.tryParse(body?['id'].toString() ?? '') ?? 0);
@@ -487,7 +623,9 @@ class SyncService {
       for (final r in await LocalDb.instance.getReceivingQueue(status: 'PENDING')) {
         final uuid = r['client_uuid'].toString();
         try {
-          final res = await http.post(Uri.parse('$serverUrl/api/receiving'), headers: _headers(json: true), body: r['payload'].toString()).timeout(const Duration(seconds: 25));
+          final res = await http
+              .post(Uri.parse('$serverUrl/api/receiving'), headers: _headers(json: true), body: r['payload'].toString())
+              .timeout(const Duration(seconds: 20));
           if (res.statusCode == 401) {
             sessionExpired = true;
             return const SyncResult(sessionExpired: true, message: 'Session expired while syncing.');
@@ -508,7 +646,9 @@ class SyncService {
       for (final row in await LocalDb.instance.getQueue(status: 'PENDING')) {
         final uuid = row['client_uuid'].toString();
         try {
-          final res = await http.post(Uri.parse('$serverUrl/api/sales'), headers: _headers(json: true), body: row['payload'].toString()).timeout(const Duration(seconds: 25));
+          final res = await http
+              .post(Uri.parse('$serverUrl/api/sales'), headers: _headers(json: true), body: row['payload'].toString())
+              .timeout(const Duration(seconds: 20));
           if (res.statusCode == 401) {
             sessionExpired = true;
             return const SyncResult(sessionExpired: true, message: 'Session expired while syncing.');
@@ -529,11 +669,19 @@ class SyncService {
       for (final row in await LocalDb.instance.getTemperatureLogs(status: 'PENDING')) {
         final uuid = row['client_uuid'].toString();
         try {
-          final res = await http.post(
-            Uri.parse('$serverUrl/api/temperature'),
-            headers: _headers(json: true),
-            body: jsonEncode({'client_uuid': uuid, 'zone': row['zone'], 'reading_c': row['reading_c'].toString(), 'corrective_action': row['note'], 'recorded_at': row['created_at']}),
-          ).timeout(const Duration(seconds: 15));
+          final res = await http
+              .post(
+                Uri.parse('$serverUrl/api/temperature'),
+                headers: _headers(json: true),
+                body: jsonEncode({
+                  'client_uuid': uuid,
+                  'zone': row['zone'],
+                  'reading_c': row['reading_c'].toString(),
+                  'corrective_action': row['note'],
+                  'recorded_at': row['created_at']
+                }),
+              )
+              .timeout(const Duration(seconds: 12));
           final body = _safeJson(res.body);
           if (res.statusCode == 200 && body?['ok'] == true) {
             await LocalDb.instance.markTempSynced(uuid);
@@ -558,7 +706,7 @@ class SyncService {
       ];
       final msg = (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') +
           (errs > 0 ? ' • $errs need review' : '') +
-          (catalogOk ? ' • Data refreshed' : serverOutdated ? ' • Update the website files to see bills and udhar' : ' • Could not load website data');
+          (catalogOk ? ' • Live synced' : serverOutdated ? ' • Update website files for full sync' : ' • Could not load website data');
       lastSyncMessage = msg;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_sync_msg', msg);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../services/sync_service.dart';
 import '../db/local_db.dart';
 
 /// Saved patients and their regular medicines. Stored on this device only.
@@ -23,7 +24,18 @@ class _PatientsScreenState extends State<PatientsScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.dataVersion.addListener(_onRemoteChange);
     _load();
+  }
+
+  void _onRemoteChange() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onRemoteChange);
+    super.dispose();
   }
 
   Future<void> _load() async {

@@ -25,7 +25,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.dataVersion.addListener(_onRemoteChange);
     _load();
+  }
+
+  void _onRemoteChange() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onRemoteChange);
+    super.dispose();
   }
 
   Future<void> _load() async {

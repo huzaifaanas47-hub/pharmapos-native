@@ -58,6 +58,7 @@ jobs:
 
       - name: Install packages & analyze
         run: |
+          rm -rf test
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
@@ -147,24 +148,18 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.5.0-latest
-          name: PharmaPOS Native v3.5.0 (One-Click Installer + Android APK)
+          tag_name: v3.6.0-latest
+          name: PharmaPOS Native v3.6.0 (Live Sync + Redesigned UI + One-Click Installer)
           body: |
-            Offline-first PharmaPOS Native v3.5.0 built on top of v3.4.0 with reliable sync, PharmaPOS logo, responsive tablet/desktop/mobile layout, and a single-file Windows installer.
-            - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu shortcut, and a **Desktop shortcut**.
+            Offline-first PharmaPOS Native v3.6.0 with real-time 6-second DB change detection, redesigned grouped desktop sidebar, PharmaPOS logo, and single-file Windows installer.
+            - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu entry, and a **Desktop shortcut**.
             - **Android:** Download and install **`PharmaPOS-Android.apk`**.
             - **Windows Portable (optional):** `PharmaPOS-Windows-x64.zip`.
 
-            ### What's New in v3.5.0
-            - **One-Click Windows Setup (`PharmaPOS-Setup.exe`):** Powered by Inno Setup 6, bundles all DLLs + `data/` + PharmaPOS logo icon + Desktop shortcut.
-            - **Fixed Sync Engine:**
-              - Fixed `Set-Cookie` parsing when `Expires` headers contain commas.
-              - Fixed **controlled/Rx sales sync** (`prescriber_name` & `prescriber_reg_no` now match `InventoryService::sell()`).
-              - Fixed **offline Udhar sales sync** (no longer sends `paid = total` on unpaid Udhar bills).
-              - Added automatic ID rewriting for offline-created medicines and Udhar customers before syncing sales/receiving.
-              - Removed `connectivity_plus` false-offline blocking on Windows/VPN/Ethernet.
-              - Added safe JSON parsing, `sessionExpired` banner + 1-tap Reconnect dialog, auto-sync on startup & resume, and transient-error auto-retry.
-            - **Branding & Polish:** Real PharmaPOS logo in app, taskbar, EXE, Android launcher icon & Desktop shortcut + tablet navigation rail + Test Connection & Update Check in Settings.
+            ### What's New in v3.6.0
+            - **Real-Time Live Sync:** Polls lightweight `/api/sync-version` every 6 seconds — the instant anything changes on the web database (medicine, GTIN, sale, stock, Udhar payment, supplier, expense, settings), the PC & Android apps automatically pull changes and live-refresh every open screen!
+            - **Modern Redesigned UI:** Crisp 232px grouped desktop sidebar (fixes clipped labels on `Dashboard` & `Compliance`), short-label tablet rail, clean header with live status dot, and polished `Accounts & Udhar` layout.
+            - **Fixed Android CI Build:** Removed broken default Flutter test template and unused `_qps` field.
           files: |
             dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk

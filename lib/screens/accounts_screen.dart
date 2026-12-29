@@ -24,7 +24,18 @@ class _AccountsScreenState extends State<AccountsScreen> {
   @override
   void initState() {
     super.initState();
+    SyncService.instance.dataVersion.addListener(_onRemoteChange);
     _load();
+  }
+
+  void _onRemoteChange() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onRemoteChange);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -269,33 +280,63 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withOpacity(0.18))),
+          ),
+          child: Row(
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text('Udhar')),
-                    ButtonSegment(value: 1, label: Text('Expenses')),
-                    ButtonSegment(value: 2, label: Text('Reorder')),
-                    ButtonSegment(value: 3, label: Text('Suppliers')),
-                  ],
-                  selected: {_tab},
-                  onSelectionChanged: (s) => setState(() => _tab = s.first),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SegmentedButton<int>(
+                    segments: const [
+                      ButtonSegment(value: 0, icon: Icon(Icons.account_balance_wallet_outlined, size: 16), label: Text('Udhar')),
+                      ButtonSegment(value: 1, icon: Icon(Icons.payments_outlined, size: 16), label: Text('Expenses')),
+                      ButtonSegment(value: 2, icon: Icon(Icons.low_priority, size: 16), label: Text('Reorder')),
+                      ButtonSegment(value: 3, icon: Icon(Icons.local_shipping_outlined, size: 16), label: Text('Suppliers')),
+                    ],
+                    selected: {_tab},
+                    onSelectionChanged: (s) => setState(() => _tab = s.first),
+                  ),
                 ),
               ),
+              const SizedBox(width: 12),
               if (_tab == 0)
-                FilledButton.icon(onPressed: _addCustomer, icon: const Icon(Icons.person_add, size: 17), label: const Text('Add Customer')),
+                FilledButton.icon(
+                  onPressed: _addCustomer,
+                  icon: const Icon(Icons.person_add, size: 17),
+                  label: const Text('Add Customer'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: const Color(0xFF041320),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  ),
+                ),
               if (_tab == 1)
-                FilledButton.icon(onPressed: _addExpense, icon: const Icon(Icons.add, size: 17), label: const Text('Add Expense')),
+                FilledButton.icon(
+                  onPressed: _addExpense,
+                  icon: const Icon(Icons.add, size: 17),
+                  label: const Text('Add Expense'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: const Color(0xFF041320),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  ),
+                ),
               if (_tab == 3)
-                FilledButton.icon(onPressed: () => _editSupplier(), icon: const Icon(Icons.local_shipping_outlined, size: 17), label: const Text('Add Supplier')),
+                FilledButton.icon(
+                  onPressed: () => _editSupplier(),
+                  icon: const Icon(Icons.local_shipping_outlined, size: 17),
+                  label: const Text('Add Supplier'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: const Color(0xFF041320),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  ),
+                ),
             ],
           ),
         ),
@@ -304,10 +345,37 @@ class _AccountsScreenState extends State<AccountsScreen> {
               ? ListView(
                   padding: const EdgeInsets.all(12),
                   children: [
-                    Card(
-                      child: ListTile(
-                        title: Text('Total Udhar to Collect', style: TextStyle(fontSize: 12, color: muted)),
-                        subtitle: Text('Rs. ${_money.format(totalUdhar)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.purple)),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardTheme.color ?? AppColors.card,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.purple.withOpacity(0.35)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 44,
+                            decoration: BoxDecoration(color: AppColors.purple, borderRadius: BorderRadius.circular(4)),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Total Udhar to Collect', style: TextStyle(fontSize: 12.5, color: muted, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 2),
+                                Text('Rs. ${_money.format(totalUdhar)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: AppColors.purple)),
+                              ],
+                            ),
+                          ),
+                          Chip(
+                            label: Text('${_customers.length} Customer${_customers.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                            backgroundColor: AppColors.purple.withOpacity(0.14),
+                            side: BorderSide.none,
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 8),
