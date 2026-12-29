@@ -42,7 +42,9 @@ jobs:
         run: flutter test test/license_test.dart
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release 2>&1 | tee build.log || { grep -E 'Error:|error •|What went wrong|^lib/' -A2 build.log | head -40 | tr '\n' '~' | sed 's/~/%0A/g' | sed 's/^/::error::/'; exit 1; }
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk PharmaPOS-Android.apk
