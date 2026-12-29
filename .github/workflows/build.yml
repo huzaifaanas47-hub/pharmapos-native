@@ -1,4 +1,4 @@
-name: Build Native Android APK & Windows EXE
+name: Build Native Android APK & Windows Installer EXE
 
 on:
   push:
@@ -34,9 +34,32 @@ jobs:
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application android:usesCleartextTraffic="true"|' "$MANIFEST"
           fi
+          sed -i 's/android:label="pharmapos_native"/android:label="PharmaPOS"/' "$MANIFEST"
 
-      - name: Install packages
-        run: flutter pub get
+      - name: Apply PharmaPOS app icon to Android
+        run: |
+          python3 -m pip install -q Pillow
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+          src = Image.open("assets/logo_square.png").convert("RGBA")
+          sizes = {
+            "mipmap-mdpi": 48,
+            "mipmap-hdpi": 72,
+            "mipmap-xhdpi": 96,
+            "mipmap-xxhdpi": 144,
+            "mipmap-xxxhdpi": 192,
+          }
+          for folder, px in sizes.items():
+            path = os.path.join("android/app/src/main/res", folder)
+            os.makedirs(path, exist_ok=True)
+            src.resize((px, px), Image.LANCZOS).save(os.path.join(path, "ic_launcher.png"), "PNG")
+          PY
+
+      - name: Install packages & analyze
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
         run: flutter build apk --release
@@ -50,7 +73,7 @@ jobs:
           path: PharmaPOS-Android.apk
 
   windows:
-    name: Build Windows EXE
+    name: Build Windows Setup EXE
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,26 +83,56 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Scaffold Windows platform runner
+      - name: Scaffold Windows platform runner & apply logo icon
         shell: pwsh
         run: |
           if (-not (Test-Path windows)) {
             flutter create --platforms=windows --org com.pharmapos --project-name pharmapos_native .
           }
+          Copy-Item -Path "assets\app_icon.ico" -Destination "windows\runner\resources\app_icon.ico" -Force
+          $mainCpp = "windows\runner\main.cpp"
+          if (Test-Path $mainCpp) {
+            (Get-Content $mainCpp) -replace 'L"pharmapos_native"', 'L"PharmaPOS"' | Set-Content $mainCpp
+          }
 
-      - name: Install packages
-        run: flutter pub get
+      - name: Install packages & build Windows release
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter build windows --release
 
-      - name: Build Windows release EXE
-        run: flutter build windows --release
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after installing Inno Setup."
+          }
 
-      - name: Package Windows ZIP
+      - name: Compile single-file PharmaPOS-Setup.exe installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\pharmapos.iss"
+          if (-not (Test-Path "dist\PharmaPOS-Setup.exe")) {
+            throw "PharmaPOS-Setup.exe was not generated."
+          }
+          Get-Item "dist\PharmaPOS-Setup.exe" | Format-List Name, Length
+
+      - name: Also archive portable ZIP
         shell: pwsh
         run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PharmaPOS-Windows-x64.zip" -Force
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PharmaPOS-Windows-EXE
+          name: PharmaPOS-Windows-Setup
+          path: dist\PharmaPOS-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaPOS-Windows-Portable
           path: PharmaPOS-Windows-x64.zip
 
   release:
@@ -94,21 +147,25 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-latest
-          name: PharmaPOS Native v3.0.0 (Complete PC & Android Suite)
+          tag_name: v3.5.0-latest
+          name: PharmaPOS Native v3.5.0 (One-Click Installer + Android APK)
           body: |
-            Complete native offline-first PharmaPOS v3.0.0 built with Flutter + SQLite v3 and automatic multi-tenant cloud sync.
-            - **Dashboard:** Period selector (Today/7d/30d), KPIs, Payment Breakdown, 7-day sales chart, Referral Code (+10d each), Quarantined alerts & Quick Actions
-            - **POS Counter:** Unit/Strip/Box picker, PC keyboard shortcuts (`F2` search, `F4` hold, `F8` unit, `F9` checkout), Buyer NTN/CNIC, Quarantine block, **Schedule B/D/E/Rx Prescription & Qualified Person Approval PIN dialog**, Hold/Resume, Udhar Customer picker, Direct 80mm/58mm HTML Receipt Printing
-            - **Bills & Returns:** Payment filter chips, search, reprint 80mm/58mm/A4 HTML receipts, item returns with restock
-            - **Items & Barcodes:** Add/Edit/Delete items, DRAP Reg # & Tax %, **Auto EAN-13 Barcode generator + printable sticker sheet (A4/Thermal 50mm)**, **Stock Adjustments & Adj Log**, Initial Opening Stock
-            - **Stock Receiving:** Multi-line invoice receiving with saved distributor quick-fill, live total units & invoice cost
-            - **Accounts:** Udhar customer ledger + history + WhatsApp reminders, Expenses CRUD, Low-stock Reorder list, **Distributors / Suppliers CRUD**
-            - **Compliance:** **Controlled Drug Register (CSV export)**, **Recall / Quarantine (DRAP ref & POS block)**, Cold-Chain logger with excursion alerts, Multi-queue Sync Center
-            - **Reports:** **Profit & Loss (month picker)**, **Company Sales**, **CSV Exports & Full JSON Backup**
-            - **Settings:** Editable **Store Settings & Drug License** (synced to server), **Staff & Qualified Person PIN management**, **Dark / Light Theme toggle**, Referral Code copy, Demo Catalog, Clear Synced Queue
-            - **Android:** Download `PharmaPOS-Android.apk`
-            - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
+            Offline-first PharmaPOS Native v3.5.0 built on top of v3.4.0 with reliable sync, PharmaPOS logo, responsive tablet/desktop/mobile layout, and a single-file Windows installer.
+            - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu shortcut, and a **Desktop shortcut**.
+            - **Android:** Download and install **`PharmaPOS-Android.apk`**.
+            - **Windows Portable (optional):** `PharmaPOS-Windows-x64.zip`.
+
+            ### What's New in v3.5.0
+            - **One-Click Windows Setup (`PharmaPOS-Setup.exe`):** Powered by Inno Setup 6, bundles all DLLs + `data/` + PharmaPOS logo icon + Desktop shortcut.
+            - **Fixed Sync Engine:**
+              - Fixed `Set-Cookie` parsing when `Expires` headers contain commas.
+              - Fixed **controlled/Rx sales sync** (`prescriber_name` & `prescriber_reg_no` now match `InventoryService::sell()`).
+              - Fixed **offline Udhar sales sync** (no longer sends `paid = total` on unpaid Udhar bills).
+              - Added automatic ID rewriting for offline-created medicines and Udhar customers before syncing sales/receiving.
+              - Removed `connectivity_plus` false-offline blocking on Windows/VPN/Ethernet.
+              - Added safe JSON parsing, `sessionExpired` banner + 1-tap Reconnect dialog, auto-sync on startup & resume, and transient-error auto-retry.
+            - **Branding & Polish:** Real PharmaPOS logo in app, taskbar, EXE, Android launcher icon & Desktop shortcut + tablet navigation rail + Test Connection & Update Check in Settings.
           files: |
+            dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk
-            dist/PharmaPOS-Windows-EXE/PharmaPOS-Windows-x64.zip
+            dist/PharmaPOS-Windows-Portable/PharmaPOS-Windows-x64.zip

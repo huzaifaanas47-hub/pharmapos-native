@@ -553,9 +553,60 @@ class LocalDb {
     await d.update('pending_medicines', {'status': 'SYNCED', 'error_msg': null}, where: 'client_uuid = ?', whereArgs: [uuid]);
     if (serverId != null && localId < 0) {
       await d.delete('medicines', where: 'id = ?', whereArgs: [localId]);
+      // Rewrite any queued sales or receiving entries that referenced the temporary negative ID.
+      await _rewritePendingMedId(d, localId, serverId);
     } else {
       await d.update('medicines', {'sync_status': 'SYNCED'}, where: 'id = ?', whereArgs: [localId]);
     }
+  }
+
+  Future<void> _rewritePendingMedId(Database d, int localId, int serverId) async {
+    for (final s in await d.query('sync_queue', where: "status = 'PENDING'")) {
+      try {
+        final payload = jsonDecode(s['payload'].toString()) as Map<String, dynamic>;
+        final items = payload['items'] as List?;
+        var changed = false;
+        if (items != null) {
+          for (final it in items) {
+            if (it is Map && _asInt(it['medicine_id']) == localId) {
+              it['medicine_id'] = serverId;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await d.update('sync_queue', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [s['id']]);
+        }
+      } catch (_) {}
+    }
+    for (final r in await d.query('receiving_queue', where: "status = 'PENDING'")) {
+      try {
+        final payload = jsonDecode(r['payload'].toString()) as Map<String, dynamic>;
+        final lines = payload['lines'] as List?;
+        var changed = false;
+        if (lines != null) {
+          for (final ln in lines) {
+            if (ln is Map && _asInt(ln['medicine_id']) == localId) {
+              ln['medicine_id'] = serverId;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await d.update('receiving_queue', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [r['id']]);
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<int> errorCount() async {
+    final d = await db;
+    Future<int> cnt(String table, String col) async =>
+        sqflite.Sqflite.firstIntValue(await d.rawQuery("SELECT COUNT(*) FROM $table WHERE $col = 'ERROR'")) ?? 0;
+    return await cnt('sync_queue', 'status') +
+        await cnt('pending_medicines', 'status') +
+        await cnt('receiving_queue', 'status') +
+        await cnt('temperature_logs', 'status');
   }
 
   Future<void> markMedicineError(String uuid, String err) async {
@@ -836,6 +887,16 @@ class LocalDb {
   Future<void> markCustomerSynced(int localId, int serverId) async {
     final d = await db;
     await d.update('customers', {'server_id': serverId, 'sync_status': 'SYNCED'}, where: 'id = ?', whereArgs: [localId]);
+    // Rewrite any queued offline Udhar sales referencing this local customer ID.
+    for (final s in await d.query('sync_queue', where: "status = 'PENDING'")) {
+      try {
+        final payload = jsonDecode(s['payload'].toString()) as Map<String, dynamic>;
+        if (_asInt(payload['local_customer_id']) == localId) {
+          payload['customer_id'] = serverId.toString();
+          await d.update('sync_queue', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [s['id']]);
+        }
+      } catch (_) {}
+    }
   }
 
   /* ---------------- EXPENSES & RECEIVING ---------------- */

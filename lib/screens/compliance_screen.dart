@@ -135,7 +135,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
     _noteCtrl.clear();
     await _load();
     await widget.onChanged();
-    if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+    if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
       await widget.onSync();
       await _load();
     }

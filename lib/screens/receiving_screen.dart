@@ -123,7 +123,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
     });
     await _load();
     await widget.onChanged();
-    if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+    if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
       await SyncService.instance.syncAll();
       await _load();
     }

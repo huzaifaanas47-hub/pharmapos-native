@@ -192,19 +192,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), gradient: const LinearGradient(colors: [AppColors.accent, AppColors.indigo])),
-                          child: const Center(child: Text('P', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white))),
-                        ),
+                        const AppLogo(size: 52, radius: 14),
                         const SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                              Text('v3.0 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
+                              Text('v3.5 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
                             ],
                           ),
                         ),
@@ -289,41 +284,133 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tab = 0;
   int _pending = 0;
+  int _errors = 0;
   final sync = SyncService.instance;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     sync.addListener(_refresh);
     _refresh();
+    // Automatically sync in background on launch when signed in
+    if (!sync.offlineDemo && sync.isLoggedIn && sync.autoSync) {
+      Future.microtask(() async {
+        await sync.syncAll();
+        await _refresh();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !sync.offlineDemo && sync.isLoggedIn && sync.autoSync && !sync.sessionExpired) {
+      sync.syncAll().then((_) => _refresh());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     sync.removeListener(_refresh);
     super.dispose();
   }
 
   Future<void> _refresh() async {
     final p = await LocalDb.instance.pendingCount();
-    if (mounted) setState(() => _pending = p);
+    final e = await LocalDb.instance.errorCount();
+    if (mounted) {
+      setState(() {
+        _pending = p;
+        _errors = e;
+      });
+    }
   }
 
   Future<void> _manualSync() async {
     final r = await sync.syncAll();
     await _refresh();
     if (!mounted) return;
-    showAppToast(context, r.message);
+    showAppToast(context, r.message, isError: r.sessionExpired || r.errors > 0);
+  }
+
+  Future<void> _showReconnectDialog() async {
+    final urlCtrl = TextEditingController(text: sync.serverUrl);
+    final userCtrl = TextEditingController(text: sync.username);
+    final passCtrl = TextEditingController();
+    String? err;
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              AppLogo(size: 32, radius: 9),
+              SizedBox(width: 10),
+              Text('Reconnect Session', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (err != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(err!, style: const TextStyle(color: AppColors.bad, fontSize: 12.5)),
+                  ),
+                TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Server URL', isDense: true)),
+                const SizedBox(height: 8),
+                TextField(controller: userCtrl, decoration: const InputDecoration(labelText: 'Username / Email', isDense: true)),
+                const SizedBox(height: 8),
+                TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password', isDense: true)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setD(() {
+                        busy = true;
+                        err = null;
+                      });
+                      final res = await sync.login(baseUrl: urlCtrl.text, user: userCtrl.text, password: passCtrl.text);
+                      if (!ctx.mounted) return;
+                      if (res == null) {
+                        Navigator.pop(ctx);
+                        await _refresh();
+                        if (mounted) showAppToast(context, 'Reconnected & synced!');
+                      } else {
+                        setD(() {
+                          busy = false;
+                          err = res;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Connecting…' : 'Sign In & Sync'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _go(int i) => setState(() => _tab = i);
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.of(context).size.width >= 960;
+    final w = MediaQuery.of(context).size.width;
+    final wide = w >= 960;
+    final railMode = w >= 680;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surface = Theme.of(context).colorScheme.surface;
 
@@ -352,8 +439,12 @@ class _HomeShellState extends State<HomeShell> {
       (Icons.people_outline, Icons.people, 'Patients'),
     ];
 
-    final statusColor = sync.isSyncing ? AppColors.accent : (sync.isOnline && !sync.offlineDemo ? AppColors.ok : AppColors.warn);
-    final statusText = sync.isSyncing ? 'Syncing…' : (sync.offlineDemo ? 'Demo' : (sync.isOnline ? 'Online' : 'Offline'));
+    final statusColor = sync.sessionExpired
+        ? AppColors.bad
+        : (sync.isSyncing ? AppColors.accent : (sync.isOnline && !sync.offlineDemo ? AppColors.ok : AppColors.warn));
+    final statusText = sync.sessionExpired
+        ? 'Sign in'
+        : (sync.isSyncing ? 'Syncing…' : (sync.offlineDemo ? 'Demo' : (sync.isOnline ? 'Online' : 'Offline')));
     final planBadge = sync.planBadgeText;
 
     return Scaffold(
@@ -362,14 +453,7 @@ class _HomeShellState extends State<HomeShell> {
         surfaceTintColor: Colors.transparent,
         title: Row(
           children: [
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(9), gradient: const LinearGradient(colors: [AppColors.accent, AppColors.indigo])),
-              child: Center(
-                child: Text(sync.storeName.isNotEmpty ? sync.storeName[0].toUpperCase() : 'P', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white)),
-              ),
-            ),
+            const AppLogo(size: 32, radius: 9),
             const SizedBox(width: 10),
             Flexible(child: Text('${sync.storeName} • ${items[_tab].$3}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
             if (wide && planBadge.isNotEmpty) ...[
@@ -390,24 +474,32 @@ class _HomeShellState extends State<HomeShell> {
                 ? Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PhoneScannerPage()))
                 : ScanHost.show(context),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.circle, size: 8, color: statusColor),
-                const SizedBox(width: 6),
-                Text(statusText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: statusColor)),
-              ],
+          InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: sync.sessionExpired ? _showReconnectDialog : _manualSync,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(sync.sessionExpired ? Icons.lock_reset : Icons.circle, size: sync.sessionExpired ? 13 : 8, color: statusColor),
+                  const SizedBox(width: 6),
+                  Text(statusText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: statusColor)),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 4),
-          if (_pending > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(color: AppColors.warn.withOpacity(0.15), borderRadius: BorderRadius.circular(99)),
-              child: Text('$_pending', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.warn)),
+          if (_pending > 0 || _errors > 0)
+            InkWell(
+              borderRadius: BorderRadius.circular(99),
+              onTap: () => _go(6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(color: (_errors > 0 ? AppColors.bad : AppColors.warn).withOpacity(0.15), borderRadius: BorderRadius.circular(99)),
+                child: Text('${_pending + _errors}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _errors > 0 ? AppColors.bad : AppColors.warn)),
+              ),
             ),
           IconButton(
             tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
@@ -420,7 +512,7 @@ class _HomeShellState extends State<HomeShell> {
           const SizedBox(width: 4),
         ],
       ),
-      drawer: wide
+      drawer: railMode
           ? null
           : Drawer(
               backgroundColor: surface,
@@ -428,7 +520,7 @@ class _HomeShellState extends State<HomeShell> {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: CircleAvatar(backgroundColor: AppColors.indigo, child: Text(sync.storeName.isNotEmpty ? sync.storeName[0].toUpperCase() : 'P', style: const TextStyle(color: Colors.white))),
+                      leading: const AppLogo(size: 40, radius: 11),
                       title: Text(sync.storeName, style: const TextStyle(fontWeight: FontWeight.bold)),
                       subtitle: Text('${sync.fullName.isNotEmpty ? sync.fullName : sync.username}${planBadge.isNotEmpty ? ' • $planBadge' : ''}', style: const TextStyle(fontSize: 12)),
                     ),
@@ -442,7 +534,7 @@ class _HomeShellState extends State<HomeShell> {
                               selectedTileColor: AppColors.accent.withOpacity(0.12),
                               leading: Icon(items[i].$1, color: _tab == i ? AppColors.accent : null),
                               title: Text(items[i].$3, style: TextStyle(fontWeight: _tab == i ? FontWeight.bold : FontWeight.normal)),
-                              trailing: (i == 6 && _pending > 0) ? Badge(label: Text('$_pending')) : null,
+                              trailing: (i == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}')) : null,
                               onTap: () {
                                 Navigator.pop(context);
                                 _go(i);
@@ -455,34 +547,64 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
             ),
-      body: Row(
+      body: Column(
         children: [
-          if (wide)
-            SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height - 56),
-                child: IntrinsicHeight(
-                  child: NavigationRail(
-                    backgroundColor: surface,
-                    selectedIndex: _tab,
-                    onDestinationSelected: _go,
-                    labelType: NavigationRailLabelType.all,
-                    destinations: [
-                      for (var i = 0; i < items.length; i++)
-                        NavigationRailDestination(
-                          icon: (i == 6 && _pending > 0) ? Badge(label: Text('$_pending'), child: Icon(items[i].$1)) : Icon(items[i].$1),
-                          selectedIcon: Icon(items[i].$2),
-                          label: Text(items[i].$3, style: const TextStyle(fontSize: 10.5)),
-                        ),
-                    ],
+          if (sync.sessionExpired && !sync.offlineDemo)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: AppColors.bad.withOpacity(0.18),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded, color: AppColors.bad, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      sync.lastSyncMessage?.isNotEmpty == true ? sync.lastSyncMessage! : 'Session expired — offline records are safe, sign in to sync.',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _showReconnectDialog,
+                    style: FilledButton.styleFrom(backgroundColor: AppColors.bad, foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
+                    child: const Text('Reconnect'),
+                  ),
+                ],
               ),
             ),
-          Expanded(child: pages[_tab]),
+          Expanded(
+            child: Row(
+              children: [
+                if (railMode)
+                  SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: MediaQuery.of(context).size.height - 56),
+                      child: IntrinsicHeight(
+                        child: NavigationRail(
+                          backgroundColor: surface,
+                          selectedIndex: _tab,
+                          onDestinationSelected: _go,
+                          labelType: NavigationRailLabelType.all,
+                          destinations: [
+                            for (var i = 0; i < items.length; i++)
+                              NavigationRailDestination(
+                                icon: (i == 6 && (_pending + _errors) > 0) ? Badge(label: Text('${_pending + _errors}'), child: Icon(items[i].$1)) : Icon(items[i].$1),
+                                selectedIcon: Icon(items[i].$2),
+                                label: Text(items[i].$3, style: const TextStyle(fontSize: 10.5)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                Expanded(child: pages[_tab]),
+              ],
+            ),
+          ),
         ],
       ),
-      bottomNavigationBar: wide
+      bottomNavigationBar: railMode
           ? null
           : NavigationBar(
               backgroundColor: surface,
@@ -933,7 +1055,7 @@ class _PosScreenState extends State<PosScreen> {
     final subtotal = _subtotal;
     final total = _total;
     final disc = _discount;
-    final paid = _paid > 0 ? _paid : total;
+    final paid = _payment == 'UDHAR' ? _paid : (_paid > 0 ? _paid : total);
     final change = (paid - total) > 0 ? (paid - total) : 0.0;
     final buyerNtn = _buyerCtrl.text.trim();
     final payMethod = _payment;
@@ -959,13 +1081,14 @@ class _PosScreenState extends State<PosScreen> {
       'paid': paid.toStringAsFixed(2),
       'payment_method': payMethod,
       'customer_id': cust?['server_id']?.toString() ?? '',
+      if (_customerId != null) 'local_customer_id': _customerId,
       'buyer_ntn_cnic': buyerNtn,
       if (rxData != null) ...{
         'qp_id': rxData['qp_id']?.toString() ?? '',
         'pin': rxData['pin'] ?? '',
         'prescription': {
-          'doctor_name': rxData['doctor_name'],
-          'doctor_pmdc': rxData['doctor_pmdc'],
+          'prescriber_name': rxData['doctor_name'],
+          'prescriber_reg_no': rxData['doctor_pmdc'],
           'patient_name': rxData['patient_name'],
           'patient_contact': rxData['patient_contact'],
         },
@@ -1038,7 +1161,7 @@ class _PosScreenState extends State<PosScreen> {
     await _load();
     await widget.onChanged();
 
-    if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+    if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
       SyncService.instance.syncAll().then((_) => widget.onChanged());
     }
 
@@ -1503,7 +1626,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await LocalDb.instance.saveStoreSettings(data);
     SyncService.instance.updateLocalStoreName(data['store_name'].toString());
     String? err;
-    if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+    if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
       if (data['drug_license_no'].toString().isNotEmpty && data['license_expiry'].toString().isNotEmpty) {
         err = await SyncService.instance.postDirect('/api/store', data);
       }
@@ -1593,7 +1716,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const Icon(Icons.storefront_outlined, color: AppColors.accent), title: const Text('Pharmacy'), subtitle: Text(s.storeName)),
+              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.5.0 — PC & Android Suite')),
               if (s.planBadgeText.isNotEmpty) ListTile(leading: const Icon(Icons.verified_outlined, color: AppColors.ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
               if (s.referralCode.isNotEmpty)
                 ListTile(
@@ -1610,7 +1733,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ListTile(leading: const Icon(Icons.person_outline), title: const Text('Signed in as'), subtitle: Text('${s.fullName.isNotEmpty ? s.fullName : s.username} (${s.role})')),
               ListTile(leading: const Icon(Icons.cloud_outlined), title: const Text('Server URL'), subtitle: Text(s.offlineDemo ? 'Offline Demo Mode (no server)' : s.serverUrl)),
-              ListTile(leading: const Icon(Icons.schedule), title: const Text('Last Sync'), subtitle: Text(s.lastSyncAt ?? 'Never')),
+              ListTile(leading: const Icon(Icons.schedule), title: const Text('Last Sync'), subtitle: Text('${s.lastSyncAt ?? 'Never'}${s.lastSyncMessage != null ? '\n${s.lastSyncMessage}' : ''}')),
+              SwitchListTile(
+                secondary: const Icon(Icons.sync_outlined, color: AppColors.accent),
+                title: const Text('Auto Background Sync'),
+                subtitle: const Text('Every 45 seconds & after each sale'),
+                value: s.autoSync,
+                onChanged: (v) async {
+                  await s.setAutoSync(v);
+                  if (mounted) setState(() {});
+                },
+              ),
               SwitchListTile(
                 secondary: Icon(isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined),
                 title: const Text('Dark Mode'),
@@ -1620,7 +1753,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   setState(() {});
                 },
               ),
-              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v3.0.0 — Complete PC & Android Suite')),
+              ListTile(
+                leading: const Icon(Icons.wifi_find, color: AppColors.accent),
+                title: const Text('Test Server Connection'),
+                subtitle: const Text('Verify reachability, latency & login session'),
+                onTap: () async {
+                  final msg = await s.testConnection();
+                  if (context.mounted) showAppToast(context, msg, isError: msg.contains('expired') || msg.contains('Cannot'));
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.system_update_outlined, color: AppColors.ok),
+                title: const Text('Check for App Updates'),
+                subtitle: const Text('Checks latest published release on your server'),
+                onTap: () async {
+                  final info = await s.checkForUpdates(isWindows: Platform.isWindows);
+                  if (!context.mounted) return;
+                  if (info == null) return showAppToast(context, 'Could not check for updates.', isError: true);
+                  final ver = info['versionName']?.toString() ?? 'none';
+                  showAppToast(context, ver == 'none' ? 'You are up to date.' : 'Latest server version: $ver (available at /download)');
+                },
+              ),
             ],
           ),
         ),

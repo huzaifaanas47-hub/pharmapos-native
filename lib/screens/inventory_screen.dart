@@ -381,7 +381,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _load();
                   await widget.onChanged();
-                  if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+                  if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
                     await SyncService.instance.syncAll();
                     await _load();
                   }

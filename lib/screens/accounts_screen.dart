@@ -74,7 +74,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
               if (ctx.mounted) Navigator.pop(ctx);
               await _load();
               await widget.onChanged();
-              if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+              if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
                 SyncService.instance.syncAll();
               }
             },
@@ -240,7 +240,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                 phone: phone.text,
                 address: addr.text,
               );
-              if (SyncService.instance.isOnline && !SyncService.instance.offlineDemo) {
+              if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
                 SyncService.instance.postDirect('/api/suppliers', {
                   if (existing?['server_id'] != null) 'id': existing!['server_id'],
                   'name': name.text.trim(),
