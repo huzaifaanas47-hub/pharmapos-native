@@ -4,9 +4,11 @@ import 'package:uuid/uuid.dart';
 import '../db/local_db.dart';
 import '../services/sync_service.dart';
 import '../theme.dart';
+import 'scanner.dart';
 
 class _RecLine {
   Map<String, dynamic>? med;
+  bool touched = false;
   final batchCtrl = TextEditingController(text: 'B-${DateFormat('yyyyMM').format(DateTime.now())}');
   final expCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now().add(const Duration(days: 365))));
   final boxesCtrl = TextEditingController(text: '1');
@@ -43,6 +45,30 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
   List<Map<String, dynamic>> _queue = [];
   final List<_RecLine> _lines = [_RecLine()];
   bool _busy = false;
+  final _scanCtrl = TextEditingController();
+  final _scanFocus = FocusNode();
+
+  /// Scanning the same medicine again adds a box to its line instead of starting a new one.
+  void _scan(String raw) {
+    String norm(Object? v) => '${v ?? ''}'.replaceFirst(RegExp(r'^0+'), '');
+    final code = norm(cleanCode(raw));
+    _scanCtrl.clear();
+    _scanFocus.requestFocus();
+    if (code.isEmpty) return;
+    final med = _meds.where((m) => norm(m['gtin']) == code).firstOrNull;
+    if (med == null) return showAppToast(context, 'Barcode not in the item list. Add it in Items first.');
+    setState(() {
+      var line = _lines.where((l) => l.touched && l.med?['id'] == med['id']).lastOrNull;
+      if (line != null) {
+        line.boxesCtrl.text = '${(int.tryParse(line.boxesCtrl.text) ?? 0) + 1}';
+        return;
+      }
+      line = _lines.where((l) => !l.touched && l.costCtrl.text.isEmpty && l.mrpCtrl.text.isEmpty).firstOrNull;
+      if (line == null) _lines.add(line = _RecLine());
+      line.med = med;
+      line.touched = true;
+    });
+  }
 
   @override
   void initState() {
@@ -180,6 +206,13 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
           ),
         ),
         const SizedBox(height: 10),
+        TextField(
+          controller: _scanCtrl,
+          focusNode: _scanFocus,
+          onSubmitted: _scan,
+          decoration: const InputDecoration(labelText: 'Scan barcode (same item again = +1 box)', prefixIcon: Icon(Icons.qr_code_scanner)),
+        ),
+        const SizedBox(height: 10),
         for (var i = 0; i < _lines.length; i++)
           Card(
             margin: const EdgeInsets.only(bottom: 10),
@@ -198,6 +231,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
                   const SizedBox(height: 8),
                   if (_meds.isNotEmpty)
                     DropdownButtonFormField<int>(
+                      key: ValueKey(_lines[i].med?['id']),
                       value: _lines[i].med?['id'] as int?,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Medicine', isDense: true),

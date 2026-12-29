@@ -14,11 +14,13 @@ import 'screens/reports_screen.dart';
 import 'screens/scanner.dart';
 import 'screens/patients_screen.dart';
 import 'services/sync_service.dart';
+import 'services/trust.dart';
 import 'theme.dart';
 import 'utils/export_util.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await trustPublicRoots();
   await LocalDb.instance.db;
   await SyncService.instance.init();
   runApp(const PharmaPosApp());
@@ -92,8 +94,79 @@ class PharmaPosApp extends StatelessWidget {
         theme: _lightTheme(),
         darkTheme: _darkTheme(),
         home: const _RootGate(),
+        builder: (_, child) => _LicenseGate(child: child!),
       ),
     );
+  }
+}
+
+/// Sits above every screen and dialog, so nothing stays usable after the subscription ends.
+class _LicenseGate extends StatefulWidget {
+  final Widget child;
+  const _LicenseGate({required this.child});
+  @override
+  State<_LicenseGate> createState() => _LicenseGateState();
+}
+
+class _LicenseGateState extends State<_LicenseGate> {
+  final sync = SyncService.instance;
+  String? _message;
+  bool _busy = false;
+  void _onSync() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    sync.addListener(_onSync);
+  }
+
+  @override
+  void dispose() {
+    sync.removeListener(_onSync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = sync.isLoggedIn && sync.lockReason != null;
+    return Stack(children: [
+      ExcludeFocus(excluding: locked, child: widget.child),
+      if (locked)
+        Positioned.fill(
+          child: Scaffold(
+            body: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const Icon(Icons.lock_clock, size: 56, color: AppColors.warn),
+                    const SizedBox(height: 16),
+                    Text(sync.lockReason!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    const Text('Renew the plan, then connect to the internet and check again. Your data on this device is kept.', textAlign: TextAlign.center),
+                    if (_message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_message!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.bad))),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() => _busy = true);
+                              final m = await sync.recheck();
+                              if (mounted) setState(() { _busy = false; _message = m; });
+                            },
+                      child: Text(_busy ? 'Checking…' : 'Check again'),
+                    ),
+                    TextButton(onPressed: () => sync.logout(), child: const Text('Sign out')),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 
@@ -200,7 +273,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text('PharmaPOS Native', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                              Text('v3.0 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
+                              Text('v3.4 • Complete PC & Android Suite', style: TextStyle(fontSize: 12, color: Theme.of(context).textTheme.bodySmall?.color)),
                             ],
                           ),
                         ),
@@ -258,15 +331,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         icon: const Icon(Icons.qr_code_scanner),
                         label: const Text('Use as scanner'),
                       ),
-                    const SizedBox(height: 14),
-                    const Divider(),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : () => SyncService.instance.startOfflineDemo(),
-                      icon: const Icon(Icons.offline_bolt_outlined, color: AppColors.ok),
-                      label: const Text('Try Offline Demo Mode (SQLite)', style: TextStyle(color: AppColors.ok)),
-                      style: OutlinedButton.styleFrom(side: BorderSide(color: AppColors.ok.withOpacity(0.45)), padding: const EdgeInsets.symmetric(vertical: 13), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                    ),
                   ],
                 ),
               ),
@@ -1616,7 +1680,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   setState(() {});
                 },
               ),
-              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v3.0.0 — Complete PC & Android Suite')),
+              const ListTile(leading: Icon(Icons.info_outline), title: Text('App Version'), subtitle: Text('PharmaPOS Native v3.4.0 — Complete PC & Android Suite')),
             ],
           ),
         ),

@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
+import 'license.dart';
 
 class SyncResult {
   final int syncedSales;
@@ -47,6 +48,8 @@ class SyncService {
   String trialEndsAt = '';
   String referralCode = '';
   bool offlineDemo = false;
+  String? lockReason;
+  DateTime? _lastSeen;
   String _cookie = '';
   String _csrf = '';
 
@@ -70,10 +73,14 @@ class SyncService {
     planStatus = prefs.getString('plan_status') ?? '';
     trialEndsAt = prefs.getString('trial_ends_at') ?? '';
     referralCode = prefs.getString('referral_code') ?? '';
-    offlineDemo = prefs.getBool('offline_demo') ?? false;
+    // Demo mode never expired, so it is gone. An old demo session has to sign in.
+    offlineDemo = false;
+    final seen = prefs.getInt('last_seen');
+    _lastSeen = seen == null ? null : DateTime.fromMillisecondsSinceEpoch(seen);
     _cookie = prefs.getString('session_cookie') ?? '';
     _csrf = prefs.getString('csrf_token') ?? '';
     lastSyncAt = prefs.getString('last_sync_at');
+    await checkLicense();
 
     final conn = await _connectivity.checkConnectivity();
     isOnline = _hasNet(conn);
@@ -89,8 +96,36 @@ class SyncService {
 
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 60), (_) {
+      checkLicense();
       if (isOnline && isLoggedIn && !offlineDemo) syncAll();
     });
+  }
+
+  /// Locks or unlocks from the saved expiry date. Needs no internet.
+  Future<void> checkLicense() async {
+    final now = DateTime.now();
+    final reason = licenseLock(plan: plan, status: planStatus, endsAt: trialEndsAt, now: now, lastSeen: _lastSeen);
+    if (_lastSeen == null || now.isAfter(_lastSeen!)) {
+      _lastSeen = now;
+      (await SharedPreferences.getInstance()).setInt('last_seen', now.millisecondsSinceEpoch);
+    }
+    if (reason != lockReason) {
+      lockReason = reason;
+      _notify();
+    }
+  }
+
+  /// The server has just answered, so its dates and this computer's clock are accepted afresh.
+  Future<void> _serverConfirmed() async {
+    _lastSeen = null;
+    await checkLicense();
+    _notify();
+  }
+
+  /// "Check again" on the lock screen.
+  Future<String?> recheck() async {
+    if (await _refreshSession()) return lockReason == null ? null : 'The server still shows this subscription as ended.';
+    return 'Could not check. Connect to the internet, or sign out and sign in again.';
   }
 
   bool get isLoggedIn => offlineDemo || (_cookie.isNotEmpty && serverUrl.isNotEmpty);
@@ -142,27 +177,6 @@ class SyncService {
         if (_cookie.isNotEmpty) 'Cookie': _cookie,
         if (_csrf.isNotEmpty) 'X-CSRF-Token': _csrf,
       };
-
-  Future<void> startOfflineDemo() async {
-    offlineDemo = true;
-    username = 'demo';
-    fullName = 'Demo Pharmacist';
-    role = 'ADMIN';
-    storeName = 'Demo Pharmacy';
-    plan = 'DEMO';
-    planStatus = 'TRIAL';
-    trialEndsAt = '';
-    referralCode = 'DEM1234';
-    await LocalDb.instance.seedDemoCatalog();
-    await LocalDb.instance.saveStoreSettings({'store_name': storeName, 'address': 'Main Market, Lahore', 'phone': '0300-1234567', 'drug_license_no': 'DL-DEMO-01', 'license_expiry': '2028-12-31', 'license_type': 'FORM_9_PHARMACY'});
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('offline_demo', true);
-    await prefs.setString('username', username);
-    await prefs.setString('full_name', fullName);
-    await prefs.setString('store_name', storeName);
-    await prefs.setString('referral_code', referralCode);
-    _notify();
-  }
 
   Future<String?> login({required String baseUrl, required String user, required String password}) async {
     var base = _cleanBase(baseUrl);
@@ -238,6 +252,7 @@ class SyncService {
       await prefs.setBool('offline_demo', false);
       await prefs.setString('session_cookie', _cookie);
       await prefs.setString('csrf_token', _csrf);
+      await _serverConfirmed();
 
       await refreshCatalog();
       _notify();
@@ -257,7 +272,11 @@ class SyncService {
     planStatus = '';
     trialEndsAt = '';
     referralCode = '';
+    lockReason = null;
     final prefs = await SharedPreferences.getInstance();
+    for (final k in ['plan', 'plan_status', 'trial_ends_at']) {
+      await prefs.remove(k);
+    }
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
     await prefs.setBool('offline_demo', false);
@@ -268,6 +287,21 @@ class SyncService {
     if (serverUrl.isEmpty || _cookie.isEmpty) return false;
     try {
       final res = await http.get(Uri.parse('$serverUrl/api/session'), headers: _headers()).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 403) {
+        // The website refuses an ended or suspended account; remember that for offline use too.
+        final error = ((jsonDecode(res.body) as Map<String, dynamic>)['error'] ?? '').toString();
+        if (error.contains('suspended') || error.contains('subscription')) {
+          planStatus = error.contains('suspended') ? 'SUSPENDED' : 'EXPIRED';
+          if (planStatus == 'EXPIRED') trialEndsAt = DateTime.now().subtract(const Duration(days: 1)).toString();
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('plan_status', planStatus);
+          await prefs.setString('trial_ends_at', trialEndsAt);
+          if (planStatus == 'EXPIRED') plan = '';
+          await prefs.setString('plan', plan);
+          await checkLicense();
+        }
+        return false;
+      }
       if (res.statusCode != 200) return false;
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (data['ok'] != true) return false;
@@ -285,6 +319,7 @@ class SyncService {
       await prefs.setString('plan_status', planStatus);
       await prefs.setString('trial_ends_at', trialEndsAt);
       await prefs.setString('referral_code', referralCode);
+      await _serverConfirmed();
       return true;
     } catch (_) {
       return false;
@@ -335,6 +370,17 @@ class SyncService {
     } catch (e) {
       return e.toString();
     }
+  }
+
+  /// Asks the website's AI which schedules a medicine belongs to. Needs internet.
+  Future<Map<String, dynamic>> classify(String name, String generic, String strength) async {
+    if (!await _refreshSession()) throw 'Connect to the internet and sign in to use AI.';
+    final res = await http
+        .post(Uri.parse('$serverUrl/api/ai-classify'), headers: _headers(json: true), body: jsonEncode({'name': name, 'generic_name': generic, 'strength': strength}))
+        .timeout(const Duration(seconds: 45));
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || data['ok'] != true) throw (data['error'] ?? 'AI request failed.').toString();
+    return data;
   }
 
   Future<SyncResult> syncAll() async {

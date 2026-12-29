@@ -9,9 +9,9 @@ Native offline-first Flutter POS app built with **local SQLite** (`sqflite` on A
 - **Idempotent Sales Sync**: Every sale gets a unique `client_uuid` so it is never double-billed on the server
 - **Full POS Flow**: Fast search, unit/strip/box picker dialog, `LOW`/`OUT` badges, discount (`Rs`/`%`), `Exact` cash button, payment method selector, offline stock deduction
 - **Cold-Chain Logging**: Log fridge/room temperatures offline and sync to `/api/temperature`
-- **Offline Demo Mode**: Test immediately on Android or Windows without connecting a server
+- **Offline expiry**: the app locks on the subscription end date, with or without internet
 
 ## Automated Builds
 GitHub Actions compiles both platforms automatically:
 - **Android:** `PharmaPOS-Android.apk`
-- **Windows PC:** `PharmaPOS-Windows-x64.zip` (extract and run `pharmapos_native.exe`)
+- **Windows PC:** `PharmaPOS-Setup.exe` (installer with desktop shortcut)

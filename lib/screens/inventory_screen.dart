@@ -208,6 +208,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
     var cold = (existing?['requires_cold_chain'] ?? 0) == 1;
     var rx = (existing?['needs_rx'] ?? 0) == 1;
     var openStock = false;
+    var aiBusy = false;
+    var aiNote = '';
+    final mfrFocus = FocusNode();
+    final companies = _meds.map((m) => (m['manufacturer'] ?? '').toString().trim()).where((c) => c.isNotEmpty && c != 'General').toSet().toList()..sort();
     final openBatchCtrl = TextEditingController(text: 'B-${DateFormat('yyyyMM').format(DateTime.now())}');
     final openExpCtrl = TextEditingController(text: DateFormat('yyyy-MM').format(DateTime.now().add(const Duration(days: 365))));
     final openQtyCtrl = TextEditingController(text: '1');
@@ -243,7 +247,31 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     Row(children: [
                       Expanded(child: TextField(controller: genCtrl, decoration: const InputDecoration(labelText: 'Generic Name'))),
                       const SizedBox(width: 8),
-                      Expanded(child: TextField(controller: mfrCtrl, decoration: const InputDecoration(labelText: 'Company / Mfr'))),
+                      Expanded(
+                        child: RawAutocomplete<String>(
+                          textEditingController: mfrCtrl,
+                          focusNode: mfrFocus,
+                          optionsBuilder: (v) {
+                            final q = v.text.trim().toLowerCase();
+                            if (companies.any((c) => c.toLowerCase() == q)) return companies;
+                            return companies.where((c) => c.toLowerCase().contains(q));
+                          },
+                          fieldViewBuilder: (_, c, f, __) => TextField(controller: c, focusNode: f, decoration: const InputDecoration(labelText: 'Company / Mfr', suffixIcon: Icon(Icons.arrow_drop_down))),
+                          optionsViewBuilder: (_, select, options) => Align(
+                            alignment: Alignment.topLeft,
+                            child: Material(
+                              elevation: 8,
+                              borderRadius: BorderRadius.circular(12),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 200, maxWidth: 260),
+                                child: ListView(padding: EdgeInsets.zero, shrinkWrap: true, children: [
+                                  for (final o in options) ListTile(dense: true, title: Text(o), onTap: () => select(o)),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ]),
                     const SizedBox(height: 8),
                     Row(children: [
@@ -314,6 +342,36 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           ]),
                         ),
                     ],
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: aiBusy
+                          ? null
+                          : () async {
+                              setD(() { aiBusy = true; aiNote = ''; });
+                              try {
+                                final r = await SyncService.instance.classify(nameCtrl.text.trim(), genCtrl.text.trim(), strCtrl.text.trim());
+                                if (!ctx.mounted) return;
+                                setD(() {
+                                  if (r['known'] != true) {
+                                    aiNote = 'AI does not know this medicine. Tick the boxes yourself.';
+                                    return;
+                                  }
+                                  schB = schB || r['is_schedule_b'] == true;
+                                  schD = schD || r['is_schedule_d'] == true;
+                                  schE = schE || r['is_schedule_e'] == true;
+                                  schG = schG || r['is_schedule_g'] == true;
+                                  rx = rx || r['needs_rx'] == true;
+                                  aiNote = '${r['reason'] ?? ''} CHECK the ticks before you save.';
+                                });
+                              } catch (e) {
+                                if (ctx.mounted) setD(() => aiNote = '$e');
+                              }
+                              if (ctx.mounted) setD(() => aiBusy = false);
+                            },
+                      icon: const Icon(Icons.auto_awesome, size: 17),
+                      label: Text(aiBusy ? 'Asking AI…' : 'AI: check prescription and schedule'),
+                    ),
+                    if (aiNote.isNotEmpty) Text(aiNote, style: const TextStyle(fontSize: 12, color: AppColors.warn)),
                     const SizedBox(height: 8),
                     Wrap(spacing: 4, children: [
                       FilterChip(label: const Text('Sch B'), selected: schB, onSelected: (v) => setD(() => schB = v)),

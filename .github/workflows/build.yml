@@ -2,7 +2,7 @@ name: Build Native Android APK & Windows EXE
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, release-3.4 ]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +37,9 @@ jobs:
 
       - name: Install packages
         run: flutter pub get
+
+      - name: Test
+        run: flutter test test/license_test.dart
 
       - name: Build release APK
         run: flutter build apk --release
@@ -73,14 +76,33 @@ jobs:
       - name: Build Windows release EXE
         run: flutter build windows --release
 
-      - name: Package Windows ZIP
+      - name: Build installer
         shell: pwsh
-        run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PharmaPOS-Windows-x64.zip" -Force
+        run: |
+          choco install innosetup -y --no-progress
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile installer\vc_redist.x64.exe
+          if ((Get-AuthenticodeSignature installer\vc_redist.x64.exe).Status -ne 'Valid') { throw 'vc_redist signature is not valid' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\pharmapos.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+
+      - name: Install it and start it
+        shell: pwsh
+        run: |
+          $p = Start-Process .\PharmaPOS-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exit code $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\PharmaPOS\pharmapos_native.exe"
+          if (-not (Test-Path $exe)) { throw 'App was not installed' }
+          if (-not (Test-Path "$env:Public\Desktop\PharmaPOS.lnk")) { throw 'No desktop shortcut' }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "App closed on start, code $($app.ExitCode)" }
+          Stop-Process $app
+          Write-Host '::notice::Installed, shortcut created, app stayed open for 20 seconds'
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PharmaPOS-Windows-EXE
-          path: PharmaPOS-Windows-x64.zip
+          name: PharmaPOS-Windows-Setup
+          path: PharmaPOS-Setup.exe
 
   release:
     name: Publish GitHub Release
@@ -94,21 +116,17 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-latest
-          name: PharmaPOS Native v3.0.0 (Complete PC & Android Suite)
+          tag_name: ${{ github.ref_name == 'release-3.4' && 'v3.4.0-test' || 'v1.0.0-latest' }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref_name == 'release-3.4' }}
+          name: PharmaPOS 3.4.0
           body: |
-            Complete native offline-first PharmaPOS v3.0.0 built with Flutter + SQLite v3 and automatic multi-tenant cloud sync.
-            - **Dashboard:** Period selector (Today/7d/30d), KPIs, Payment Breakdown, 7-day sales chart, Referral Code (+10d each), Quarantined alerts & Quick Actions
-            - **POS Counter:** Unit/Strip/Box picker, PC keyboard shortcuts (`F2` search, `F4` hold, `F8` unit, `F9` checkout), Buyer NTN/CNIC, Quarantine block, **Schedule B/D/E/Rx Prescription & Qualified Person Approval PIN dialog**, Hold/Resume, Udhar Customer picker, Direct 80mm/58mm HTML Receipt Printing
-            - **Bills & Returns:** Payment filter chips, search, reprint 80mm/58mm/A4 HTML receipts, item returns with restock
-            - **Items & Barcodes:** Add/Edit/Delete items, DRAP Reg # & Tax %, **Auto EAN-13 Barcode generator + printable sticker sheet (A4/Thermal 50mm)**, **Stock Adjustments & Adj Log**, Initial Opening Stock
-            - **Stock Receiving:** Multi-line invoice receiving with saved distributor quick-fill, live total units & invoice cost
-            - **Accounts:** Udhar customer ledger + history + WhatsApp reminders, Expenses CRUD, Low-stock Reorder list, **Distributors / Suppliers CRUD**
-            - **Compliance:** **Controlled Drug Register (CSV export)**, **Recall / Quarantine (DRAP ref & POS block)**, Cold-Chain logger with excursion alerts, Multi-queue Sync Center
-            - **Reports:** **Profit & Loss (month picker)**, **Company Sales**, **CSV Exports & Full JSON Backup**
-            - **Settings:** Editable **Store Settings & Drug License** (synced to server), **Staff & Qualified Person PIN management**, **Dark / Light Theme toggle**, Referral Code copy, Demo Catalog, Clear Synced Queue
-            - **Android:** Download `PharmaPOS-Android.apk`
-            - **Windows PC:** Download `PharmaPOS-Windows-x64.zip`, extract it, and run `pharmapos_native.exe`
+            **Windows:** download `PharmaPOS-Setup.exe` and run it. It installs the app and the Microsoft Visual C++ files, and adds a desktop shortcut.
+            **Android:** `PharmaPOS-Android.apk`
+
+            - Fixes CERTIFICATE_VERIFY_FAILED caused by missing root certificates on Windows
+            - Locks on the subscription end date, also without internet
+            - Company search, AI schedule check, scan-to-receive
           files: |
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk
-            dist/PharmaPOS-Windows-EXE/PharmaPOS-Windows-x64.zip
+            dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
