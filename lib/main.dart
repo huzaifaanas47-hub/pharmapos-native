@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +11,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/inventory_screen.dart';
 import 'screens/receiving_screen.dart';
 import 'screens/reports_screen.dart';
+import 'screens/scanner.dart';
 import 'services/sync_service.dart';
 import 'theme.dart';
 import 'utils/export_util.dart';
@@ -249,6 +251,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: Text(_busy ? 'Connecting…' : 'Sign In & Sync', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                     ),
+                    if (Platform.isAndroid)
+                      TextButton.icon(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PhoneScannerPage())),
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: const Text('Use as scanner'),
+                      ),
                     const SizedBox(height: 14),
                     const Divider(),
                     const SizedBox(height: 10),
@@ -368,6 +376,13 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: Platform.isAndroid ? 'Use as scanner' : 'Connect phone scanner',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => Platform.isAndroid
+                ? Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PhoneScannerPage()))
+                : ScanHost.show(context),
+          ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(color: statusColor.withOpacity(0.14), borderRadius: BorderRadius.circular(99), border: Border.all(color: statusColor.withOpacity(0.4))),
@@ -528,10 +543,23 @@ class _PosScreenState extends State<PosScreen> {
   void initState() {
     super.initState();
     _load();
+    ScanHost.onCode = _onPhoneScan;
+  }
+
+  Future<String> _onPhoneScan(String raw) async {
+    final code = cleanCode(raw);
+    String norm(Object? v) => '${v ?? ''}'.replaceFirst(RegExp(r'^0+'), '');
+    final all = await LocalDb.instance.getMedicines();
+    final hits = all.where((m) => norm(m['gtin']).isNotEmpty && norm(m['gtin']) == norm(code));
+    if (!mounted) return 'Open the counter on the PC';
+    if (hits.isEmpty) return 'Not in stock list: $code';
+    _quickAdd(hits.first);
+    return 'Scanned: ${hits.first['name']}';
   }
 
   @override
   void dispose() {
+    if (ScanHost.onCode == _onPhoneScan) ScanHost.onCode = null;
     _searchFocus.dispose();
     _searchCtrl.dispose();
     _discCtrl.dispose();
