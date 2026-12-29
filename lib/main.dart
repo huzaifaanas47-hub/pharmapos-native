@@ -1920,7 +1920,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.6.0 — PC & Android Suite')),
+              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.6.1 — PC & Android Suite')),
               if (s.planBadgeText.isNotEmpty) ListTile(leading: const Icon(Icons.verified_outlined, color: AppColors.ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
               if (s.referralCode.isNotEmpty)
                 ListTile(

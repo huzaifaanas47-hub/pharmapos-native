@@ -427,6 +427,8 @@ class LocalDb {
             'is_schedule_g': _asBoolInt(m['is_schedule_g']),
             'requires_cold_chain': _asBoolInt(m['requires_cold_chain']),
             'needs_rx': _asBoolInt(m['needs_rx']),
+            'is_quarantined': _asBoolInt(m['is_quarantined']),
+            'recall_ref': (m['recall_ref'] ?? '').toString(),
             'sync_status': 'SYNCED',
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
@@ -727,12 +729,98 @@ class LocalDb {
         });
       }
 
-      // Existing customers must also get the server's current udhar balance.
+      // Existing customers must also get the server's current udhar balance, name & phone.
       for (final c in list('customers')) {
-        await txn.update('customers', {'name': c['name'].toString(), 'balance': _asDouble(c['balance'])}, where: 'server_id = ?', whereArgs: [_asInt(c['id'])]);
+        await txn.update(
+          'customers',
+          {'name': (c['name'] ?? '').toString(), 'phone': (c['phone'] ?? '').toString(), 'balance': _asDouble(c['balance']), 'sync_status': 'SYNCED'},
+          where: 'server_id = ?',
+          whereArgs: [_asInt(c['id'])],
+        );
+      }
+
+      // Sync expenses from web DB cleanly (dedupe by category+amount+spent_on+note).
+      final srvExpenses = list('expenses');
+      if (srvExpenses.isNotEmpty) {
+        final existingKeys = <String>{};
+        for (final ex in await txn.query('expenses')) {
+          existingKeys.add('${ex['category']}|${_asDouble(ex['amount']).toStringAsFixed(2)}|${ex['spent_on']}|${ex['note']}');
+        }
+        for (final ex in srvExpenses) {
+          final k = '${ex['category']}|${_asDouble(ex['amount']).toStringAsFixed(2)}|${ex['spent_on']}|${(ex['note'] ?? '').toString()}';
+          if (existingKeys.add(k)) {
+            await txn.insert('expenses', {
+              'category': (ex['category'] ?? 'Other').toString(),
+              'amount': _asDouble(ex['amount']),
+              'spent_on': (ex['spent_on'] ?? '').toString(),
+              'note': (ex['note'] ?? '').toString(),
+              'created_at': DateTime.now().toIso8601String(),
+            });
+          }
+        }
+      }
+
+      // Sync controlled drug register entries from web DB cleanly.
+      final srvReg = list('controlled_register');
+      if (srvReg.isNotEmpty) {
+        final regKeys = <String>{};
+        for (final r in await txn.query('controlled_register')) {
+          regKeys.add('${r['invoice_ref']}|${r['medicine_name']}|${r['batch_no']}|${r['qty_label']}|${r['created_at']}');
+        }
+        for (final r in srvReg) {
+          final inv = (r['invoice_no'] ?? '').toString();
+          final medName = (r['medicine_name'] ?? '').toString();
+          final batch = (r['batch_no'] ?? '').toString();
+          final qtyLbl = (r['qty_label'] ?? '').toString();
+          final soldAt = (r['sold_at'] ?? '').toString().replaceFirst(' ', 'T');
+          final k = '$inv|$medName|$batch|$qtyLbl|$soldAt';
+          if (regKeys.add(k)) {
+            await txn.insert('controlled_register', {
+              'entry_type': (r['entry_type'] ?? 'SALE').toString(),
+              'invoice_ref': inv,
+              'schedules': (r['schedules'] ?? '').toString(),
+              'doctor_name': (r['prescriber_name'] ?? '').toString(),
+              'doctor_pmdc': (r['prescriber_reg_no'] ?? '').toString(),
+              'patient_name': (r['patient_name'] ?? '').toString(),
+              'patient_contact': (r['patient_contact'] ?? '').toString(),
+              'medicine_name': medName,
+              'manufacturer': (r['manufacturer'] ?? '').toString(),
+              'batch_no': batch,
+              'qty_label': qtyLbl,
+              'balance_after': _asInt(r['balance_after']),
+              'approved_by': (r['approved_by'] ?? '').toString(),
+              'note': (r['note'] ?? '').toString(),
+              'created_at': soldAt.isEmpty ? DateTime.now().toIso8601String() : soldAt,
+            });
+          }
+        }
       }
     });
     await mergeServerCustomers(list('customers'));
+
+    // Sync customer_ledger entries after customers exist locally so server_id maps cleanly.
+    final srvLedger = list('customer_ledger');
+    if (srvLedger.isNotEmpty) {
+      final custRows = await d.query('customers', where: 'server_id IS NOT NULL');
+      final mapId = <int, int>{for (final c in custRows) _asInt(c['server_id']): _asInt(c['id'])};
+      final existingKeys = <String>{};
+      for (final l in await d.query('customer_ledger')) {
+        existingKeys.add('${l['customer_id']}|${_asDouble(l['amount']).toStringAsFixed(2)}|${l['note']}|${l['created_at'].toString().substring(0, l['created_at'].toString().length >= 16 ? 16 : l['created_at'].toString().length)}');
+      }
+      for (final l in srvLedger) {
+        final localCid = mapId[_asInt(l['customer_id'])];
+        if (localCid == null) continue;
+        final at = (l['created_at'] ?? '').toString().replaceFirst(' ', 'T');
+        final atKey = at.length >= 16 ? at.substring(0, 16) : at;
+        final note = (l['note'] ?? '').toString();
+        final amt = _asDouble(l['amount']);
+        final k = '$localCid|${amt.toStringAsFixed(2)}|$note|$atKey';
+        if (existingKeys.add(k)) {
+          await d.insert('customer_ledger', {'customer_id': localCid, 'amount': amt, 'note': note, 'created_at': at});
+        }
+      }
+    }
+
     await replaceSuppliers(list('suppliers'));
     await replaceQualifiedPersons(list('qps'));
     if (data['store'] is Map) await saveStoreSettings(Map<String, dynamic>.from(data['store'] as Map));
@@ -838,16 +926,19 @@ class LocalDb {
     final d = await db;
     for (final c in list) {
       final sid = _asInt(c['id']);
+      if (sid <= 0) continue;
+      final row = {
+        'server_id': sid,
+        'name': (c['name'] ?? '').toString(),
+        'phone': (c['phone'] ?? '').toString(),
+        'balance': _asDouble(c['balance']),
+        'sync_status': 'SYNCED',
+      };
       final exist = await d.query('customers', where: 'server_id = ?', whereArgs: [sid], limit: 1);
       if (exist.isEmpty) {
-        await d.insert('customers', {
-          'server_id': sid,
-          'name': (c['name'] ?? '').toString(),
-          'phone': (c['phone'] ?? '').toString(),
-          'balance': _asDouble(c['balance']),
-          'sync_status': 'SYNCED',
-          'created_at': DateTime.now().toIso8601String(),
-        });
+        await d.insert('customers', {...row, 'created_at': DateTime.now().toIso8601String()});
+      } else {
+        await d.update('customers', row, where: 'id = ?', whereArgs: [exist.first['id']]);
       }
     }
   }

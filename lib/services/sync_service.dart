@@ -48,6 +48,7 @@ class SyncService {
   String? lastSyncAt;
   DateTime? lastSyncTime;
   String? lastSyncMessage;
+  String? lastSyncError;
   String serverUrl = '';
   String username = '';
   String fullName = '';
@@ -236,12 +237,11 @@ class SyncService {
     return u;
   }
 
-  /// Properly extracts `pharmapos=<id>` even when multiple Set-Cookie headers
-  /// are combined with commas inside `Expires=Wed, 29 Dec 2026 ...`.
+  /// Properly extracts `pharmapos=<id>` case-insensitively even when Set-Cookie contains commas in Expires.
   void _captureCookie(http.Response res) {
     final raw = res.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
-    final m = RegExp(r'(?:^|[,;\s])(pharmapos=[^;,\s]+)').firstMatch(raw);
+    final m = RegExp(r'(?:^|[,;\s])(pharmapos=[^;,\s]+)', caseSensitive: false).firstMatch(raw);
     if (m != null) _cookie = m.group(1)!;
   }
 
@@ -448,11 +448,19 @@ class SyncService {
       final res = await http.get(Uri.parse('$serverUrl/api/catalog'), headers: _headers()).timeout(const Duration(seconds: 20));
       if (res.statusCode == 401) {
         sessionExpired = true;
+        lastSyncError = 'Session expired (HTTP 401)';
         return false;
       }
-      if (res.statusCode != 200) return false;
+      if (res.statusCode != 200) {
+        lastSyncError = 'Catalog HTTP ${res.statusCode}';
+        return false;
+      }
       final data = _safeJson(res.body);
-      if (data == null || data['ok'] != true || data['items'] is! List) return false;
+      if (data == null || data['ok'] != true || data['items'] is! List) {
+        lastSyncError = 'Invalid catalog response';
+        return false;
+      }
+      lastSyncError = null;
       await LocalDb.instance.replaceMedicines(
         (data['items'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList(),
       );
@@ -478,7 +486,7 @@ class SyncService {
         );
       }
       isOnline = true;
-      // Full snapshot (bills, returns, live Udhar balances, suppliers, store).
+      // Full snapshot (bills, returns, live Udhar balances, ledger, expenses, suppliers, register, store).
       try {
         final snap = await http.get(Uri.parse('$serverUrl/api/snapshot'), headers: _headers()).timeout(const Duration(seconds: 20));
         serverOutdated = snap.statusCode == 404;
@@ -488,9 +496,15 @@ class SyncService {
             await LocalDb.instance.importServerData(all);
             final name = ((all['store'] as Map?)?['store_name'] ?? '').toString().trim();
             if (name.isNotEmpty) storeName = name;
+          } else {
+            lastSyncError = 'Snapshot parse failed';
           }
+        } else if (snap.statusCode != 404) {
+          lastSyncError = 'Snapshot HTTP ${snap.statusCode}';
         }
-      } catch (_) {}
+      } catch (e) {
+        lastSyncError = 'Snapshot error: $e';
+      }
       lastSyncTime = DateTime.now();
       lastSyncAt = lastSyncTime!.toIso8601String();
       final prefs = await SharedPreferences.getInstance();
@@ -511,7 +525,8 @@ class SyncService {
       }
       _bumpDataVersion();
       return true;
-    } catch (_) {
+    } catch (e) {
+      lastSyncError = 'Sync error: $e';
       return false;
     }
   }
@@ -706,7 +721,11 @@ class SyncService {
       ];
       final msg = (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') +
           (errs > 0 ? ' • $errs need review' : '') +
-          (catalogOk ? ' • Live synced' : serverOutdated ? ' • Update website files for full sync' : ' • Could not load website data');
+          (catalogOk
+              ? (lastSyncError != null ? ' • Note: $lastSyncError' : ' • Live synced')
+              : serverOutdated
+                  ? ' • Update website files for full sync'
+                  : ' • ${lastSyncError ?? 'Could not load website data'}');
       lastSyncMessage = msg;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('last_sync_msg', msg);
