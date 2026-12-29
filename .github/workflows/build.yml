@@ -95,6 +95,7 @@ jobs:
           $exe = "$env:ProgramFiles\PharmaPOS\pharmapos_native.exe"
           if (-not (Test-Path $exe)) { throw 'App was not installed' }
           if (-not (Test-Path "$env:Public\Desktop\PharmaPOS.lnk")) { throw 'No desktop shortcut' }
+          if (-not (Get-NetFirewallRule -DisplayName 'PharmaPOS phone scanner' -ErrorAction SilentlyContinue)) { throw 'No firewall rule' }
           $app = Start-Process $exe -PassThru
           Start-Sleep 20
           if ($app.HasExited) { throw "App closed on start, code $($app.ExitCode)" }
@@ -118,10 +119,10 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'release-3.4' && 'v3.4.0-test' || 'v1.0.0-latest' }}
+          tag_name: ${{ github.ref_name == 'release-3.4' && 'v3.4.1-test' || 'v1.0.0-latest' }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ github.ref_name == 'release-3.4' }}
-          name: PharmaPOS 3.4.0
+          name: PharmaPOS 3.4.1
           body: |
             **Windows:** download `PharmaPOS-Setup.exe` and run it. It installs the app and the Microsoft Visual C++ files, and adds a desktop shortcut.
             **Android:** `PharmaPOS-Android.apk`
@@ -129,6 +130,7 @@ jobs:
             - Fixes CERTIFICATE_VERIFY_FAILED caused by missing root certificates on Windows
             - Locks on the subscription end date, also without internet
             - Company search, AI schedule check, scan-to-receive
+            - 3.4.1: online status checks your server; pair a phone scanner with a QR code
           files: |
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk
             dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe

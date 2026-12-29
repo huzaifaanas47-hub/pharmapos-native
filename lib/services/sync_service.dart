@@ -82,23 +82,38 @@ class SyncService {
     lastSyncAt = prefs.getString('last_sync_at');
     await checkLicense();
 
-    final conn = await _connectivity.checkConnectivity();
-    isOnline = _hasNet(conn);
-
     _sub?.cancel();
-    _sub = _connectivity.onConnectivityChanged.listen((results) {
-      final nowOnline = _hasNet(results);
-      final cameBack = !isOnline && nowOnline;
-      isOnline = nowOnline;
-      _notify();
-      if (cameBack && isLoggedIn && !offlineDemo) syncAll();
-    });
+    _sub = _connectivity.onConnectivityChanged.listen((_) => probe());
 
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 60), (_) {
-      checkLicense();
-      if (isOnline && isLoggedIn && !offlineDemo) syncAll();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) async {
+      await checkLicense();
+      if (await probe() && isLoggedIn) syncAll();
     });
+    probe(); // not awaited, so a slow network never delays start-up
+  }
+
+  /// "Online" means the server answers. Windows' own network status is often wrong, so it is not trusted.
+  Future<bool> probe() async {
+    bool now;
+    if (serverUrl.isEmpty) {
+      now = _hasNet(await _connectivity.checkConnectivity());
+    } else {
+      try {
+        // Any reply, even a refusal, proves the server is reachable.
+        await http.get(Uri.parse('$serverUrl/api/session'), headers: _headers()).timeout(const Duration(seconds: 8));
+        now = true;
+      } catch (_) {
+        now = false;
+      }
+    }
+    final cameBack = !isOnline && now;
+    if (now != isOnline) {
+      isOnline = now;
+      _notify();
+    }
+    if (cameBack && isLoggedIn) syncAll();
+    return now;
   }
 
   /// Locks or unlocks from the saved expiry date. Needs no internet.
@@ -252,6 +267,7 @@ class SyncService {
       await prefs.setBool('offline_demo', false);
       await prefs.setString('session_cookie', _cookie);
       await prefs.setString('csrf_token', _csrf);
+      isOnline = true;
       await _serverConfirmed();
 
       await refreshCatalog();
@@ -360,7 +376,7 @@ class SyncService {
   }
 
   Future<String?> postDirect(String path, Map<String, dynamic> body) async {
-    if (offlineDemo || !isOnline || serverUrl.isEmpty) return null;
+    if (offlineDemo || serverUrl.isEmpty || (!isOnline && !await probe())) return null;
     try {
       await _refreshSession();
       final res = await http.post(Uri.parse('$serverUrl$path'), headers: _headers(json: true), body: jsonEncode(body)).timeout(const Duration(seconds: 15));
@@ -386,7 +402,8 @@ class SyncService {
   Future<SyncResult> syncAll() async {
     if (offlineDemo) return const SyncResult(message: 'Offline Demo Mode (local SQLite only).');
     if (isSyncing) return const SyncResult(message: 'Sync already in progress…');
-    if (!isOnline) return const SyncResult(message: 'No internet connection. Everything is saved offline.');
+    if (!isOnline && !await probe()) return const SyncResult(message: 'Server not reachable. Everything is saved offline.');
+    if (isSyncing) return const SyncResult(message: 'Sync already in progress…');
 
     isSyncing = true;
     _notify();
