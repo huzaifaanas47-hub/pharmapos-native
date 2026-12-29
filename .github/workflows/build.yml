@@ -148,8 +148,8 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.6.1-latest
-          name: PharmaPOS Native v3.6.1 (Full DB Sync + Cost/Quarantine/Ledger/Expenses + One-Click Installer)
+          tag_name: v3.6.2-latest
+          name: PharmaPOS Native v3.6.2 (Main Store Invite Card + Full Live Sync + Installer)
           body: |
             Offline-first PharmaPOS Native v3.6.1 — full two-way web DB sync including medicines, GTIN, cost, quarantine, sales, returns, Udhar balances & ledger history, expenses, suppliers, and controlled drug register.
             - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu entry, and a **Desktop shortcut**.

@@ -278,33 +278,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _referralCard(String ref) {
-    final base = SyncService.instance.serverUrl.replaceAll(RegExp(r'/+$'), '');
-    final link = base.isNotEmpty && ref.isNotEmpty ? '$base/register-pharmacy?ref=$ref' : ref;
+    final s = SyncService.instance;
+    final isMainStore = ref.isEmpty && s.isLoggedIn && !s.offlineDemo;
+    final base = s.serverUrl.replaceAll(RegExp(r'/+$'), '');
+    final link = base.isNotEmpty && ref.isNotEmpty ? '$base/register-pharmacy?ref=$ref' : (base.isNotEmpty ? '$base/register-pharmacy' : ref);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(gradient: LinearGradient(colors: [AppColors.ok.withOpacity(0.14), AppColors.accent.withOpacity(0.08)]), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.ok.withOpacity(0.35))),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('Refer & Earn +10 Days', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.ok)),
+          Text(isMainStore ? 'Pharmacy Invite Link' : 'Refer & Earn +10 Days', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.ok)),
           const SizedBox(height: 4),
-          const Text('Share your referral code with another pharmacy — both get +10 bonus trial days automatically.', style: TextStyle(fontSize: 12, color: Colors.white70)),
+          Text(
+            isMainStore
+                ? 'Signed in as main store admin. Share the signup link to onboard a new pharmacy.'
+                : 'Share your referral code with another pharmacy — both get +10 bonus trial days automatically.',
+            style: const TextStyle(fontSize: 12, color: Colors.white70),
+          ),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.symmetric(vertical: 10),
             decoration: BoxDecoration(color: AppColors.field, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.ok.withOpacity(0.45))),
-            child: Text(ref.isNotEmpty ? ref : 'Sign in to get code', textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2.5, color: AppColors.ok)),
+            child: Text(
+              ref.isNotEmpty ? ref : (isMainStore ? 'MAIN STORE' : 'Sign in to get code'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2.5, color: AppColors.ok),
+            ),
           ),
           const SizedBox(height: 10),
           FilledButton.icon(
-            onPressed: ref.isEmpty
+            onPressed: link.isEmpty
                 ? null
                 : () async {
                     await Clipboard.setData(ClipboardData(text: link));
-                    if (mounted) showAppToast(context, 'Referral link copied!');
+                    if (mounted) showAppToast(context, isMainStore ? 'Signup link copied!' : 'Referral link copied!');
                   },
             icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Copy Referral Link'),
+            label: Text(isMainStore ? 'Copy Signup Link' : 'Copy Referral Link'),
             style: FilledButton.styleFrom(backgroundColor: AppColors.ok, foregroundColor: const Color(0xFF041E16)),
           ),
         ],
