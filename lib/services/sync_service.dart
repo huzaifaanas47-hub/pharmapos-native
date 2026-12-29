@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../db/local_db.dart';
 
 class SyncResult {
@@ -12,6 +13,7 @@ class SyncResult {
   final int syncedCustomers;
   final int syncedReceiving;
   final int syncedTemps;
+  final int syncedMutations;
   final int errors;
   final bool catalogUpdated;
   final bool sessionExpired;
@@ -23,6 +25,7 @@ class SyncResult {
     this.syncedCustomers = 0,
     this.syncedReceiving = 0,
     this.syncedTemps = 0,
+    this.syncedMutations = 0,
     this.errors = 0,
     this.catalogUpdated = false,
     this.sessionExpired = false,
@@ -261,7 +264,31 @@ class SyncService {
     }
   }
 
-  static bool _isValidationError(int code) => code == 400 || code == 404 || code == 409 || code == 422;
+  static bool _isValidationError(int code) => code == 400 || code == 403 || code == 404 || code == 409 || code == 422;
+
+  /// Persists any App->Web change in SQLite `sync_mutations` and immediately syncs when online.
+  /// Ensures changes NEVER get silently dropped offline or overwritten by a stale server pull.
+  Future<void> queueMutation({
+    required String endpoint,
+    required String kind,
+    required String summary,
+    required Map<String, dynamic> payload,
+    Map<String, dynamic>? meta,
+    bool syncNow = true,
+  }) async {
+    await LocalDb.instance.queueMutation(
+      clientUuid: const Uuid().v4(),
+      endpoint: endpoint,
+      kind: kind,
+      summary: summary,
+      payload: payload,
+      meta: meta,
+    );
+    _notify();
+    if (syncNow && autoSync && !offlineDemo && isLoggedIn && !sessionExpired) {
+      await syncAll();
+    }
+  }
 
   Future<void> startOfflineDemo() async {
     offlineDemo = true;
@@ -579,7 +606,7 @@ class SyncService {
 
     isSyncing = true;
     _notify();
-    var sMeds = 0, sCust = 0, sRec = 0, sSales = 0, sTemp = 0, errs = 0;
+    var sMeds = 0, sCust = 0, sRec = 0, sSales = 0, sTemp = 0, sMut = 0, errs = 0;
     var catalogOk = false;
 
     try {
@@ -618,17 +645,25 @@ class SyncService {
 
       for (final c in await LocalDb.instance.getCustomers(syncStatus: 'PENDING')) {
         try {
+          final openBal = (c['opening_balance'] as num?)?.toDouble() ?? 0.0;
           final res = await http
               .post(
                 Uri.parse('$serverUrl/api/customers'),
                 headers: _headers(json: true),
-                body: jsonEncode({'name': c['name'], 'phone': c['phone']}),
+                body: jsonEncode({
+                  'name': c['name'],
+                  'phone': c['phone'],
+                  if (openBal > 0) 'opening': openBal,
+                }),
               )
               .timeout(const Duration(seconds: 12));
           final body = _safeJson(res.body);
           if (res.statusCode == 200 && body?['ok'] == true) {
             await LocalDb.instance.markCustomerSynced(c['id'] as int, int.tryParse(body?['id'].toString() ?? '') ?? 0);
             sCust++;
+          } else if (_isValidationError(res.statusCode) && body != null) {
+            lastSyncError = body['error']?.toString() ?? 'Customer rejected';
+            errs++;
           }
         } catch (_) {
           break;
@@ -710,6 +745,60 @@ class SyncService {
         }
       }
 
+      // Flush generic App->Web mutations (Udhar entries, expenses, suppliers, deletes, stock adjustments, recalls, returns, patients, settings, staff).
+      // Flushed BEFORE refreshCatalog() so the web DB is always updated first and never overwrites local changes.
+      for (final row in await LocalDb.instance.getMutations(status: 'PENDING')) {
+        final uuid = row['client_uuid'].toString();
+        final endpoint = row['endpoint'].toString();
+        final payloadStr = row['payload'].toString();
+        Map<String, dynamic> meta = {};
+        try {
+          final m = jsonDecode(row['meta'].toString());
+          if (m is Map<String, dynamic>) meta = m;
+        } catch (_) {}
+
+        // If a ledger entry references a customer whose server_id isn't assigned yet, wait for customer sync.
+        if (endpoint == '/api/customers/ledger') {
+          try {
+            final pMap = jsonDecode(payloadStr) as Map<String, dynamic>;
+            final cid = int.tryParse((pMap['customer_id'] ?? '').toString()) ?? 0;
+            if (cid <= 0) continue;
+          } catch (_) {}
+        }
+
+        try {
+          final res = await http
+              .post(Uri.parse('$serverUrl$endpoint'), headers: _headers(json: true), body: payloadStr)
+              .timeout(const Duration(seconds: 18));
+          if (res.statusCode == 401) {
+            sessionExpired = true;
+            return const SyncResult(sessionExpired: true, message: 'Session expired while syncing.');
+          }
+          final body = _safeJson(res.body);
+          if (res.statusCode == 200 && body?['ok'] == true) {
+            final srvId = int.tryParse(body?['id']?.toString() ?? '');
+            if (srvId != null && srvId > 0) {
+              if (endpoint == '/api/expenses' && meta['local_expense_id'] != null) {
+                await LocalDb.instance.setExpenseServerId(int.parse(meta['local_expense_id'].toString()), srvId);
+              } else if (endpoint == '/api/suppliers' && meta['local_supplier_id'] != null) {
+                await LocalDb.instance.setSupplierServerId(int.parse(meta['local_supplier_id'].toString()), srvId);
+              } else if (endpoint == '/api/patient' && meta['local_patient_id'] != null) {
+                await LocalDb.instance.setPatientServerId(int.parse(meta['local_patient_id'].toString()), srvId);
+              }
+            }
+            await LocalDb.instance.markMutationSynced(uuid);
+            sMut++;
+          } else if (_isValidationError(res.statusCode) && body != null) {
+            final err = body['error']?.toString() ?? 'Rejected (HTTP ${res.statusCode})';
+            await LocalDb.instance.markMutationError(uuid, err);
+            lastSyncError = err;
+            errs++;
+          }
+        } catch (_) {
+          break;
+        }
+      }
+
       catalogOk = await refreshCatalog();
 
       final parts = <String>[
@@ -718,6 +807,7 @@ class SyncService {
         if (sRec > 0) '$sRec batch(es)',
         if (sCust > 0) '$sCust customer(s)',
         if (sTemp > 0) '$sTemp temp log(s)',
+        if (sMut > 0) '$sMut change(s)',
       ];
       final msg = (parts.isEmpty ? 'Up to date' : 'Synced ${parts.join(', ')}') +
           (errs > 0 ? ' • $errs need review' : '') +
@@ -735,6 +825,7 @@ class SyncService {
         syncedCustomers: sCust,
         syncedReceiving: sRec,
         syncedTemps: sTemp,
+        syncedMutations: sMut,
         errors: errs,
         catalogUpdated: catalogOk,
         message: msg,

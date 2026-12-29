@@ -95,6 +95,7 @@ class _ReceivingScreenState extends State<ReceivingScreen> {
         final mrp = double.tryParse(l.mrpCtrl.text) ?? cost;
         return {
           'medicine_id': l.med!['id'],
+          'barcode': (l.med!['gtin'] ?? '').toString(),
           'rack': l.med!['rack'] ?? '',
           'batch_no': l.batchCtrl.text.trim(),
           'expiry_date': l.expCtrl.text.trim(),

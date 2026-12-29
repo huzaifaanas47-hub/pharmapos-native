@@ -71,10 +71,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final oldQty = (m['stock'] as int?) ?? 0;
     final ups = (m['units_per_strip'] as int?) ?? 1;
     final spb = (m['strips_per_box'] as int?) ?? 1;
+    final qps = await LocalDb.instance.getQualifiedPersons();
+    if (!mounted) return;
     var mode = 'add';
     var unit = 'unit';
+    int? qpId = qps.isNotEmpty ? (qps.first['id'] as int?) : null;
     final amtCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
 
     await showDialog<void>(
       context: context,
@@ -86,60 +90,102 @@ class _InventoryScreenState extends State<InventoryScreen> {
           return AlertDialog(
             backgroundColor: AppColors.surface,
             title: Text('Adjust Stock — ${m['name']}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'add', label: Text('Add')),
-                    ButtonSegment(value: 'deduct', label: Text('Deduct')),
-                    ButtonSegment(value: 'set', label: Text('Set')),
-                  ],
-                  selected: {mode},
-                  onSelectionChanged: (s) => setD(() => mode = s.first),
-                ),
-                const SizedBox(height: 10),
-                Row(children: [
-                  Expanded(child: TextField(controller: amtCtrl, onChanged: (_) => setD(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Qty'))),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: unit,
-                      decoration: const InputDecoration(labelText: 'Unit'),
-                      items: const [
-                        DropdownMenuItem(value: 'unit', child: Text('Units')),
-                        DropdownMenuItem(value: 'strip', child: Text('Strips')),
-                        DropdownMenuItem(value: 'box', child: Text('Boxes')),
-                      ],
-                      onChanged: (v) => setD(() => unit = v ?? 'unit'),
-                    ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'add', label: Text('Add')),
+                      ButtonSegment(value: 'deduct', label: Text('Deduct')),
+                      ButtonSegment(value: 'set', label: Text('Set')),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (s) => setD(() => mode = s.first),
                   ),
-                ]),
-                const SizedBox(height: 8),
-                Text('Now: $oldQty  →  After: ${target < 0 ? 0 : target} ${m['base_unit']}', style: const TextStyle(color: AppColors.ok, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Reason *')),
-              ],
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(child: TextField(controller: amtCtrl, onChanged: (_) => setD(() {}), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Qty'))),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: unit,
+                        decoration: const InputDecoration(labelText: 'Unit'),
+                        items: const [
+                          DropdownMenuItem(value: 'unit', child: Text('Units')),
+                          DropdownMenuItem(value: 'strip', child: Text('Strips')),
+                          DropdownMenuItem(value: 'box', child: Text('Boxes')),
+                        ],
+                        onChanged: (v) => setD(() => unit = v ?? 'unit'),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text('Now: $oldQty  →  After: ${target < 0 ? 0 : target} ${m['base_unit']}', style: const TextStyle(color: AppColors.ok, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Reason *')),
+                  if (!SyncService.instance.offlineDemo && qps.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<int>(
+                      value: qpId,
+                      decoration: const InputDecoration(labelText: 'Approved By (for Web Sync)'),
+                      items: [for (final q in qps) DropdownMenuItem(value: q['id'] as int, child: Text('${q['full_name']}'))],
+                      onChanged: (v) => setD(() => qpId = v),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'Approval PIN (4–6 digits) *', counterText: '')),
+                  ],
+                ],
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               FilledButton(
                 onPressed: () async {
-                  if (reasonCtrl.text.trim().isEmpty) return;
+                  if (reasonCtrl.text.trim().isEmpty) {
+                    showAppToast(context, 'Enter a reason.', isError: true);
+                    return;
+                  }
+                  final needPin = !SyncService.instance.offlineDemo && (m['id'] as int) > 0 && qps.isNotEmpty;
+                  if (needPin && pinCtrl.text.trim().length < 4) {
+                    showAppToast(context, 'Enter your 4–6 digit approval PIN to sync to web.', isError: true);
+                    return;
+                  }
+                  final clamped = target < 0 ? 0 : target;
+                  final matchQp = qps.where((q) => q['id'] == qpId).toList();
+                  final approverName = matchQp.isNotEmpty ? matchQp.first['full_name'].toString() : SyncService.instance.fullName;
                   await LocalDb.instance.adjustStock(
                     medicineId: m['id'] as int,
                     medicineName: '${m['name']} ${m['strength']}'.trim(),
                     mode: mode,
                     oldQty: oldQty,
-                    newQty: target,
+                    newQty: clamped,
                     reason: reasonCtrl.text.trim(),
-                    approvedBy: SyncService.instance.fullName,
+                    approvedBy: approverName,
                   );
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _load();
                   await widget.onChanged();
-                  if (mounted) showAppToast(context, 'Stock updated & logged.');
+                  if (!SyncService.instance.offlineDemo && (m['id'] as int) > 0) {
+                    await SyncService.instance.queueMutation(
+                      endpoint: '/api/stock/adjust-medicine',
+                      kind: 'ADJUST',
+                      summary: 'Adjust ${m['name']}: $oldQty → $clamped',
+                      payload: {
+                        'medicine_id': m['id'],
+                        'mode': mode,
+                        'old_qty': oldQty,
+                        'new_qty': clamped,
+                        'reason': reasonCtrl.text.trim(),
+                        if (qpId != null && qpId! > 0) 'qp_id': qpId,
+                        'pin': pinCtrl.text.trim(),
+                      },
+                    );
+                    await _load();
+                    await widget.onChanged();
+                  }
+                  if (mounted) showAppToast(context, 'Stock updated & syncing.');
                 },
                 child: const Text('Approve'),
               ),
@@ -479,10 +525,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                       ),
                                     );
                                     if (ok == true) {
-                                      await LocalDb.instance.deleteLocalMedicine(m['id'] as int);
-                                      if ((m['id'] as int) > 0) SyncService.instance.postDirect('/api/medicines/delete', {'id': m['id']});
+                                      final mid = m['id'] as int;
+                                      await LocalDb.instance.deleteLocalMedicine(mid);
                                       await _load();
                                       await widget.onChanged();
+                                      if (!SyncService.instance.offlineDemo && mid > 0) {
+                                        await SyncService.instance.queueMutation(
+                                          endpoint: '/api/medicines/delete',
+                                          kind: 'ITEM_DEL',
+                                          summary: 'Remove item: ${m['name']}',
+                                          payload: {'id': mid},
+                                        );
+                                        await _load();
+                                        await widget.onChanged();
+                                      }
                                     }
                                   },
                                   icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.bad),

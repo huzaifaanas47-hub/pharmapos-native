@@ -29,6 +29,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
   List<Map<String, dynamic>> _medsQueue = [];
   List<Map<String, dynamic>> _recQueue = [];
   List<Map<String, dynamic>> _temps = [];
+  List<Map<String, dynamic>> _mutations = [];
 
   @override
   void initState() {
@@ -54,6 +55,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
     final m = await LocalDb.instance.getPendingMedicines();
     final r = await LocalDb.instance.getReceivingQueue();
     final t = await LocalDb.instance.getTemperatureLogs();
+    final mu = await LocalDb.instance.getMutations();
     if (mounted) {
       setState(() {
         _register = reg;
@@ -62,6 +64,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
         _medsQueue = m;
         _recQueue = r;
         _temps = t;
+        _mutations = mu;
       });
     }
   }
@@ -95,10 +98,21 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
   Future<void> _toggleQuarantine(Map<String, dynamic> m) async {
     final isQ = (m['is_quarantined'] as int?) == 1;
     if (isQ) {
-      await LocalDb.instance.setQuarantine(m['id'] as int, false, '');
+      final mid = m['id'] as int;
+      await LocalDb.instance.setQuarantine(mid, false, '');
       await _load();
       await widget.onChanged();
-      if (mounted) showAppToast(context, 'Released ${m['name']} from quarantine.');
+      if (!SyncService.instance.offlineDemo && mid > 0) {
+        await SyncService.instance.queueMutation(
+          endpoint: '/api/recall-medicine',
+          kind: 'RELEASE',
+          summary: 'Release recall: ${m['name']}',
+          payload: {'medicine_id': mid, 'action': 'release'},
+        );
+        await _load();
+        await widget.onChanged();
+      }
+      if (mounted) showAppToast(context, 'Released ${m['name']} from quarantine & syncing.');
       return;
     }
     final refCtrl = TextEditingController();
@@ -116,11 +130,22 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
             style: FilledButton.styleFrom(backgroundColor: AppColors.bad, foregroundColor: Colors.white),
             onPressed: () async {
               final ref = refCtrl.text.trim().isEmpty ? 'Manual Quarantine' : refCtrl.text.trim();
-              await LocalDb.instance.setQuarantine(m['id'] as int, true, ref);
+              final mid = m['id'] as int;
+              await LocalDb.instance.setQuarantine(mid, true, ref);
               if (ctx.mounted) Navigator.pop(ctx);
               await _load();
               await widget.onChanged();
-              if (mounted) showAppToast(context, 'Batch quarantined & blocked from POS.');
+              if (!SyncService.instance.offlineDemo && mid > 0) {
+                await SyncService.instance.queueMutation(
+                  endpoint: '/api/recall-medicine',
+                  kind: 'RECALL',
+                  summary: 'Recall ${m['name']} ($ref)',
+                  payload: {'medicine_id': mid, 'action': 'recall', 'recall_ref': ref},
+                );
+                await _load();
+                await widget.onChanged();
+              }
+              if (mounted) showAppToast(context, 'Batch quarantined & syncing to web.');
             },
             child: const Text('Quarantine Item'),
           ),
@@ -159,6 +184,7 @@ class _ComplianceScreenState extends State<ComplianceScreen> {
       for (final x in _medsQueue) {'type': 'ITEM', 'title': x['name'], 'sub': x['error_msg'] ?? x['created_at'], 'status': x['status']},
       for (final x in _recQueue) {'type': 'STOCK', 'title': '${x['supplier_name']} • ${x['invoice_no']}', 'sub': x['error_msg'] ?? x['created_at'], 'status': x['status']},
       for (final x in _temps) {'type': 'TEMP', 'title': '${x['zone']} — ${x['reading_c']} °C', 'sub': x['error_msg'] ?? x['created_at'], 'status': x['status']},
+      for (final x in _mutations) {'type': x['kind'].toString(), 'title': x['summary'], 'sub': x['error_msg'] ?? x['created_at'], 'status': x['status']},
     ];
     final pending = allEntries.where((e) => e['status'] == 'PENDING').length;
     final synced = allEntries.where((e) => e['status'] == 'SYNCED').length;

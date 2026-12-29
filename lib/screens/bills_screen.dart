@@ -168,9 +168,13 @@ class _BillsScreenState extends State<BillsScreen> {
 
   Future<void> _openReturnDialog(Map<String, dynamic> sale, Map<String, dynamic> item) async {
     final maxUnits = (item['base_qty'] as int?) ?? (item['qty'] as int?) ?? 1;
+    final qps = await LocalDb.instance.getQualifiedPersons();
+    if (!mounted) return;
     var qty = 1;
     var restock = true;
+    int? qpId = qps.isNotEmpty ? (qps.first['id'] as int?) : null;
     final reasonCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
     final lineTotal = (sale['total'] as num?)?.toDouble() ?? 0;
 
     await showDialog<void>(
@@ -181,41 +185,75 @@ class _BillsScreenState extends State<BillsScreen> {
           return AlertDialog(
             backgroundColor: AppColors.surface,
             title: Text('Return ${item['name'] ?? 'Item'}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(children: [
-                  const Text('Units: '),
-                  IconButton.filledTonal(onPressed: () => setD(() => qty = (qty - 1).clamp(1, maxUnits)), icon: const Icon(Icons.remove)),
-                  Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('$qty / $maxUnits', style: const TextStyle(fontWeight: FontWeight.bold))),
-                  IconButton.filledTonal(onPressed: () => setD(() => qty = (qty + 1).clamp(1, maxUnits)), icon: const Icon(Icons.add)),
-                ]),
-                const SizedBox(height: 8),
-                Text('Refund: Rs. ${_money.format(estRefund)}', style: const TextStyle(color: AppColors.ok, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Reason for return')),
-                CheckboxListTile(value: restock, onChanged: (v) => setD(() => restock = v ?? true), title: const Text('Return to saleable stock', style: TextStyle(fontSize: 13)), contentPadding: EdgeInsets.zero),
-              ],
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    const Text('Units: '),
+                    IconButton.filledTonal(onPressed: () => setD(() => qty = (qty - 1).clamp(1, maxUnits)), icon: const Icon(Icons.remove)),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('$qty / $maxUnits', style: const TextStyle(fontWeight: FontWeight.bold))),
+                    IconButton.filledTonal(onPressed: () => setD(() => qty = (qty + 1).clamp(1, maxUnits)), icon: const Icon(Icons.add)),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text('Refund: Rs. ${_money.format(estRefund)}', style: const TextStyle(color: AppColors.ok, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'Reason for return')),
+                  CheckboxListTile(value: restock, onChanged: (v) => setD(() => restock = v ?? true), title: const Text('Return to saleable stock', style: TextStyle(fontSize: 13)), contentPadding: EdgeInsets.zero),
+                  if (!SyncService.instance.offlineDemo && qps.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<int>(
+                      value: qpId,
+                      decoration: const InputDecoration(labelText: 'Approver (if PIN required)'),
+                      items: [for (final q in qps) DropdownMenuItem(value: q['id'] as int, child: Text('${q['full_name']}'))],
+                      onChanged: (v) => setD(() => qpId = v),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'Approval PIN (if controlled/required)', counterText: '')),
+                  ],
+                ],
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
               FilledButton(
                 onPressed: () async {
+                  final invRef = sale['server_ref']?.toString() ?? 'LOCAL-${sale['id']}';
+                  final mid = (item['medicine_id'] as int?) ?? 0;
+                  final reason = reasonCtrl.text.trim().isEmpty ? 'Customer return' : reasonCtrl.text.trim();
                   await LocalDb.instance.recordReturn(
                     saleUuid: sale['client_uuid'].toString(),
-                    invoiceRef: sale['server_ref']?.toString() ?? 'LOCAL-${sale['id']}',
-                    medicineId: (item['medicine_id'] as int?) ?? 0,
+                    invoiceRef: invRef,
+                    medicineId: mid,
                     itemName: (item['name'] ?? 'Item').toString(),
                     qtyBase: qty,
                     refund: estRefund,
-                    reason: reasonCtrl.text.trim().isEmpty ? 'Customer return' : reasonCtrl.text.trim(),
+                    reason: reason,
                     restock: restock,
                   );
                   if (ctx.mounted) Navigator.pop(ctx);
                   await _load();
                   await widget.onChanged();
-                  if (mounted) showAppToast(context, 'Return saved${restock ? ' & stock restored' : ''}.');
+                  if (!SyncService.instance.offlineDemo && !invRef.startsWith('LOCAL-') && mid > 0) {
+                    await SyncService.instance.queueMutation(
+                      endpoint: '/api/returns-by-invoice',
+                      kind: 'RETURN',
+                      summary: 'Return ${item['name']} ×$qty ($invRef)',
+                      payload: {
+                        'invoice_no': invRef,
+                        'medicine_id': mid,
+                        'qty_base': qty,
+                        'reason': reason,
+                        'restock': restock,
+                        if (qpId != null && qpId! > 0) 'qp_id': qpId,
+                        if (pinCtrl.text.trim().isNotEmpty) 'pin': pinCtrl.text.trim(),
+                      },
+                    );
+                    await _load();
+                    await widget.onChanged();
+                  }
+                  if (mounted) showAppToast(context, 'Return saved${restock ? ' & stock restored' : ''} & syncing.');
                 },
                 style: FilledButton.styleFrom(backgroundColor: AppColors.bad, foregroundColor: Colors.white),
                 child: const Text('Confirm Return'),

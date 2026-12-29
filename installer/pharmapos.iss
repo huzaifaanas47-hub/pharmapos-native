@@ -2,7 +2,7 @@
 ; Bundles pharmapos_native.exe + ALL required DLLs + data\ + logo icon + Desktop shortcut.
 
 #define MyAppName "PharmaPOS"
-#define MyAppVersion "3.6.2"
+#define MyAppVersion "3.7.0"
 #define MyAppPublisher "PharmaPOS"
 #define MyAppExeName "pharmapos_native.exe"
 #define BuildDir "..\build\windows\x64\runner\Release"

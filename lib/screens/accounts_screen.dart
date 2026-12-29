@@ -117,10 +117,31 @@ class _AccountsScreenState extends State<AccountsScreen> {
             onPressed: () async {
               final v = double.tryParse(amt.text) ?? 0;
               if (v <= 0) return;
-              await LocalDb.instance.addLedgerEntry(customerId: c['id'] as int, amount: isPaid ? -v : v, note: note.text);
+              final signed = isPaid ? -v : v;
+              final noteText = note.text.trim();
+              final localCid = c['id'] as int;
+              final serverCid = (c['server_id'] as int?) ?? 0;
+              await LocalDb.instance.addLedgerEntry(customerId: localCid, amount: signed, note: noteText);
               if (ctx.mounted) Navigator.pop(ctx);
               await _load();
               await widget.onChanged();
+              if (!SyncService.instance.offlineDemo) {
+                await SyncService.instance.queueMutation(
+                  endpoint: '/api/customers/ledger',
+                  kind: 'UDHAR',
+                  summary: '${isPaid ? 'Payment' : 'Udhar'} Rs. ${_money.format(v)} — ${c['name']}',
+                  payload: {
+                    'customer_id': serverCid,
+                    'kind': isPaid ? 'paid' : 'udhar',
+                    'amount': v,
+                    'note': noteText,
+                  },
+                  meta: {'local_customer_id': localCid},
+                );
+                await _load();
+                await widget.onChanged();
+              }
+              if (mounted) showAppToast(context, isPaid ? 'Payment recorded & syncing.' : 'Udhar added & syncing.');
             },
             child: const Text('Save'),
           ),
@@ -195,15 +216,34 @@ class _AccountsScreenState extends State<AccountsScreen> {
               onPressed: () async {
                 final v = double.tryParse(amt.text) ?? 0;
                 if (v <= 0) return;
-                await LocalDb.instance.addExpense(
+                final spentOn = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                final noteText = note.text.trim();
+                final localExpId = await LocalDb.instance.addExpense(
                   category: cat,
                   amount: v,
-                  spentOn: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-                  note: note.text,
+                  spentOn: spentOn,
+                  note: noteText,
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _load();
                 await widget.onChanged();
+                if (!SyncService.instance.offlineDemo) {
+                  await SyncService.instance.queueMutation(
+                    endpoint: '/api/expenses',
+                    kind: 'EXPENSE',
+                    summary: '$cat Rs. ${_money.format(v)}${noteText.isNotEmpty ? ' • $noteText' : ''}',
+                    payload: {
+                      'category': cat,
+                      'amount': v,
+                      'spent_on': spentOn,
+                      'note': noteText,
+                    },
+                    meta: {'local_expense_id': localExpId},
+                  );
+                  await _load();
+                  await widget.onChanged();
+                }
+                if (mounted) showAppToast(context, 'Expense saved & syncing.');
               },
               child: const Text('Save Expense'),
             ),
@@ -244,26 +284,34 @@ class _AccountsScreenState extends State<AccountsScreen> {
           FilledButton(
             onPressed: () async {
               if (name.text.trim().isEmpty) return;
-              await LocalDb.instance.saveSupplier(
+              final localSupId = await LocalDb.instance.saveSupplier(
                 id: existing?['id'] as int?,
                 name: name.text,
                 license: lic.text,
                 phone: phone.text,
                 address: addr.text,
               );
-              if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
-                SyncService.instance.postDirect('/api/suppliers', {
-                  if (existing?['server_id'] != null) 'id': existing!['server_id'],
-                  'name': name.text.trim(),
-                  'drug_license_no': lic.text.trim(),
-                  'phone': phone.text.trim(),
-                  'address': addr.text.trim(),
-                });
-              }
               if (ctx.mounted) Navigator.pop(ctx);
               await _load();
               await widget.onChanged();
-              if (mounted) showAppToast(context, 'Supplier saved.');
+              if (!SyncService.instance.offlineDemo) {
+                await SyncService.instance.queueMutation(
+                  endpoint: '/api/suppliers',
+                  kind: 'SUPPLIER',
+                  summary: '${existing == null ? 'Add' : 'Edit'} supplier: ${name.text.trim()}',
+                  payload: {
+                    if (existing?['server_id'] != null) 'id': existing!['server_id'],
+                    'name': name.text.trim(),
+                    'drug_license_no': lic.text.trim(),
+                    'phone': phone.text.trim(),
+                    'address': addr.text.trim(),
+                  },
+                  meta: {'local_supplier_id': localSupId},
+                );
+                await _load();
+                await widget.onChanged();
+              }
+              if (mounted) showAppToast(context, 'Supplier saved & syncing.');
             },
             child: const Text('Save Supplier'),
           ),
@@ -459,9 +507,20 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                   IconButton(
                                     icon: const Icon(Icons.delete_outline, color: AppColors.bad, size: 18),
                                     onPressed: () async {
+                                      final sid = e['server_id'] as int?;
                                       await LocalDb.instance.deleteExpense(e['id'] as int);
                                       await _load();
                                       await widget.onChanged();
+                                      if (!SyncService.instance.offlineDemo && sid != null && sid > 0) {
+                                        await SyncService.instance.queueMutation(
+                                          endpoint: '/api/expenses/delete',
+                                          kind: 'EXPENSE_DEL',
+                                          summary: 'Delete expense: ${e['category']} Rs. ${_money.format((e['amount'] as num?)?.toDouble() ?? 0)}',
+                                          payload: {'id': sid},
+                                        );
+                                        await _load();
+                                        await widget.onChanged();
+                                      }
                                     },
                                   ),
                                 ],

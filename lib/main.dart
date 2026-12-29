@@ -1004,6 +1004,9 @@ class _PosScreenState extends State<PosScreen> {
                 _payment = 'UDHAR';
               });
               if (ctx.mounted) Navigator.pop(ctx);
+              if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
+                SyncService.instance.syncAll();
+              }
             },
             child: const Text('Save'),
           ),
@@ -1829,24 +1832,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
     };
     await LocalDb.instance.saveStoreSettings(data);
     SyncService.instance.updateLocalStoreName(data['store_name'].toString());
-    String? err;
-    if (SyncService.instance.autoSync && !SyncService.instance.offlineDemo) {
+    if (!SyncService.instance.offlineDemo) {
       if (data['drug_license_no'].toString().isNotEmpty && data['license_expiry'].toString().isNotEmpty) {
-        err = await SyncService.instance.postDirect('/api/store', data);
+        await SyncService.instance.queueMutation(
+          endpoint: '/api/store',
+          kind: 'STORE',
+          summary: 'Update store profile: ${data['store_name']}',
+          payload: data,
+          syncNow: false,
+        );
       }
-      await SyncService.instance.postDirect('/api/extras', {
-        'footer': data['receipt_footer'],
-        'max_discount': (data['max_discount'] as double).round(),
-      });
-      await SyncService.instance.postDirect('/api/scan-mode', {'on': _reqScan});
-      await SyncService.instance.postDirect('/api/refund-approval', {'on': _refApprove});
+      await SyncService.instance.queueMutation(
+        endpoint: '/api/extras',
+        kind: 'EXTRAS',
+        summary: 'Update receipt footer & discount limit',
+        payload: {
+          'footer': data['receipt_footer'],
+          'max_discount': (data['max_discount'] as double).round(),
+        },
+        syncNow: false,
+      );
+      await SyncService.instance.queueMutation(
+        endpoint: '/api/scan-mode',
+        kind: 'SETTING',
+        summary: 'Require scan: ${_reqScan ? 'ON' : 'OFF'}',
+        payload: {'on': _reqScan},
+        syncNow: false,
+      );
+      await SyncService.instance.queueMutation(
+        endpoint: '/api/refund-approval',
+        kind: 'SETTING',
+        summary: 'Refund PIN approval: ${_refApprove ? 'ON' : 'OFF'}',
+        payload: {'on': _refApprove},
+        syncNow: true,
+      );
     }
     await widget.onChanged();
-    if (mounted) showAppToast(context, err == null ? 'Store settings saved!' : 'Saved locally (sync note: $err)', isError: err != null);
+    if (mounted) showAppToast(context, 'Store settings saved & syncing to web!');
   }
 
   Future<void> _editStaff([Map<String, dynamic>? existing]) async {
     final nameCtrl = TextEditingController(text: (existing?['full_name'] ?? '').toString());
+    final userCtrl = TextEditingController(text: (existing?['username'] ?? '').toString());
+    final passCtrl = TextEditingController();
     final pinCtrl = TextEditingController(text: (existing?['pin'] ?? '').toString());
     var role = (existing?['role'] ?? 'QUALIFIED_PERSON').toString();
     var active = existing == null ? true : ((existing['is_active'] as int?) == 1);
@@ -1856,51 +1884,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
           title: Text(existing == null ? 'Add Staff / Qualified Person' : 'Edit Staff & Approval PIN'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *')),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<String>(
-                value: role,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: const [
-                  DropdownMenuItem(value: 'QUALIFIED_PERSON', child: Text('Qualified Person (Pharmacist)')),
-                  DropdownMenuItem(value: 'ADMIN', child: Text('Admin / Owner')),
-                  DropdownMenuItem(value: 'CASHIER', child: Text('Cashier')),
-                ],
-                onChanged: (v) => setD(() => role = v ?? 'QUALIFIED_PERSON'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: pinCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(labelText: 'Approval PIN (4–6 digits)', helperText: 'Used for Schedule B/D/E dispensing', counterText: ''),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Active'),
-                value: active,
-                onChanged: (v) => setD(() => active = v),
-              ),
-            ],
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *')),
+                const SizedBox(height: 8),
+                TextField(controller: userCtrl, decoration: const InputDecoration(labelText: 'Username / Email (for Web Login)')),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: true,
+                  decoration: InputDecoration(labelText: existing == null ? 'Password (8+ chars for Web Login)' : 'New Password (leave blank to keep)'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: role,
+                  decoration: const InputDecoration(labelText: 'Role'),
+                  items: const [
+                    DropdownMenuItem(value: 'QUALIFIED_PERSON', child: Text('Qualified Person (Pharmacist)')),
+                    DropdownMenuItem(value: 'ADMIN', child: Text('Admin / Owner')),
+                    DropdownMenuItem(value: 'CASHIER', child: Text('Cashier')),
+                  ],
+                  onChanged: (v) => setD(() => role = v ?? 'QUALIFIED_PERSON'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pinCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  decoration: const InputDecoration(labelText: 'Approval PIN (4–6 digits)', helperText: 'Used for Schedule B/D/E dispensing', counterText: ''),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Active'),
+                  value: active,
+                  onChanged: (v) => setD(() => active = v),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             FilledButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
+                final existingId = existing?['id'] as int?;
                 await LocalDb.instance.saveLocalStaff(
-                  id: existing?['id'] as int?,
+                  id: existingId,
+                  username: userCtrl.text,
                   fullName: nameCtrl.text,
                   role: role,
                   pin: pinCtrl.text,
                   active: active,
                 );
+                if (!SyncService.instance.offlineDemo && userCtrl.text.trim().isNotEmpty) {
+                  await SyncService.instance.queueMutation(
+                    endpoint: '/api/users',
+                    kind: 'STAFF',
+                    summary: '${existing == null ? 'Add' : 'Edit'} staff: ${nameCtrl.text.trim()}',
+                    payload: {
+                      if (existingId != null && existingId > 0) 'id': existingId,
+                      'username': userCtrl.text.trim(),
+                      'full_name': nameCtrl.text.trim(),
+                      'role': role,
+                      'is_active': active,
+                      if (passCtrl.text.isNotEmpty) 'password': passCtrl.text,
+                      if (pinCtrl.text.trim().isNotEmpty) 'pin': pinCtrl.text.trim(),
+                    },
+                  );
+                }
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _load();
-                if (mounted) showAppToast(context, 'Staff saved locally.');
+                if (mounted) showAppToast(context, userCtrl.text.trim().isNotEmpty ? 'Staff saved & syncing to web.' : 'Staff saved locally.');
               },
               child: const Text('Save'),
             ),
@@ -1920,7 +1976,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.6.2 — PC & Android Suite')),
+              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.7.0 — PC & Android Suite')),
               if (s.planBadgeText.isNotEmpty) ListTile(leading: const Icon(Icons.verified_outlined, color: AppColors.ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
               if (s.referralCode.isNotEmpty)
                 ListTile(
@@ -1941,7 +1997,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SwitchListTile(
                 secondary: const Icon(Icons.sync_outlined, color: AppColors.accent),
                 title: const Text('Auto Background Sync'),
-                subtitle: const Text('Every 45 seconds & after each sale'),
+                subtitle: const Text('Live change polling (6s) & instant push on save'),
                 value: s.autoSync,
                 onChanged: (v) async {
                   await s.setAutoSync(v);

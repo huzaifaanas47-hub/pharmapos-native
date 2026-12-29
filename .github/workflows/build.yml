@@ -148,10 +148,10 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.6.2-latest
-          name: PharmaPOS Native v3.6.2 (Main Store Invite Card + Full Live Sync + Installer)
+          tag_name: v3.7.0-latest
+          name: PharmaPOS Native v3.7.0 (Full Two-Way App <-> Web Sync)
           body: |
-            Offline-first PharmaPOS Native v3.6.1 — full two-way web DB sync including medicines, GTIN, cost, quarantine, sales, returns, Udhar balances & ledger history, expenses, suppliers, and controlled drug register.
+            Offline-first PharmaPOS Native v3.7.0 — full **two-way** sync (App → Web AND Web → App) for medicines, stock adjustments, deletes, sales, returns, Udhar customers/payments/opening balances, expenses & deletes, suppliers, recalls/quarantine, cold-chain logs, patients, staff/PINs, and store settings via a persistent SQLite offline mutation queue.
             - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu entry, and a **Desktop shortcut**.
             - **Android:** Download and install **`PharmaPOS-Android.apk`**.
             - **Windows Portable (optional):** `PharmaPOS-Windows-x64.zip`.

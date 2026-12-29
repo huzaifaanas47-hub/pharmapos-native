@@ -104,7 +104,36 @@ class _PatientsScreenState extends State<PatientsScreen> {
     if (ok != true) return;
     final row = <String, Object?>{'store': widget.store, 'name': c[0].text.trim(), 'phone': c[1].text.trim(), 'doctor': c[2].text.trim(), 'valid_until': c[3].text.trim(), 'meds': jsonEncode(picked.map((k, v) => MapEntry('$k', v)))};
     final d = await LocalDb.instance.db;
-    p == null ? await d.insert('patients', row) : await d.update('patients', row, where: 'id = ?', whereArgs: [p['id']]);
+    final localPid = p == null ? await d.insert('patients', row) : (p['id'] as int);
+    if (p != null) {
+      await d.update('patients', row, where: 'id = ?', whereArgs: [localPid]);
+    }
+    if (!SyncService.instance.offlineDemo) {
+      final serverId = p?['server_id'] as int?;
+      final validUntil = c[3].text.trim();
+      final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+      await SyncService.instance.queueMutation(
+        endpoint: '/api/patient',
+        kind: 'PATIENT',
+        summary: '${p == null ? 'Add' : 'Edit'} patient: ${c[0].text.trim()}',
+        payload: {
+          if (serverId != null && serverId > 0) 'id': serverId,
+          'name': c[0].text.trim(),
+          'phone': c[1].text.trim(),
+          'doctor_name': c[2].text.trim(),
+          'doctor_pmdc': '',
+          if (validUntil.isNotEmpty) ...{
+            'rx_date': todayStr.compareTo(validUntil) <= 0 ? todayStr : validUntil,
+            'valid_until': validUntil,
+          },
+          'meds': [
+            for (final entry in picked.entries)
+              if (entry.key > 0) {'medicine_id': entry.key, 'qty': entry.value},
+          ],
+        },
+        meta: {'local_patient_id': localPid},
+      );
+    }
     await _load();
   }
 

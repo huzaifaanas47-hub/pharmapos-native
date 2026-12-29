@@ -25,12 +25,12 @@ class LocalDb {
       final path = p.join(dir.path, 'pharmapos_offline.db');
       return databaseFactoryFfi.openDatabase(
         path,
-        options: OpenDatabaseOptions(version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade),
+        options: OpenDatabaseOptions(version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade),
       );
     }
     final dir = await sqflite.getDatabasesPath();
     final path = p.join(dir, 'pharmapos_offline.db');
-    return sqflite.openDatabase(path, version: 3, onCreate: _onCreate, onUpgrade: _onUpgrade);
+    return sqflite.openDatabase(path, version: 4, onCreate: _onCreate, onUpgrade: _onUpgrade);
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -102,6 +102,7 @@ class LocalDb {
 
     await _createV2Tables(db);
     await _createV3Tables(db);
+    await _createV4Tables(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldV, int newV) async {
@@ -131,6 +132,13 @@ class LocalDb {
       await addCol('sync_queue', 'buyer_ntn_cnic', "TEXT NOT NULL DEFAULT ''");
       await _createV3Tables(db);
     }
+    if (oldV < 4) {
+      await _createV4Tables(db);
+      await addCol('expenses', 'server_id', 'INTEGER');
+      await addCol('customers', 'opening_balance', 'REAL NOT NULL DEFAULT 0');
+      await addCol('staff_users', 'username', "TEXT NOT NULL DEFAULT ''");
+      await addCol('patients', 'server_id', 'INTEGER');
+    }
   }
 
   Future<void> _createV2Tables(Database db) async {
@@ -153,6 +161,7 @@ class LocalDb {
         name TEXT NOT NULL,
         phone TEXT NOT NULL DEFAULT '',
         balance REAL NOT NULL DEFAULT 0,
+        opening_balance REAL NOT NULL DEFAULT 0,
         sync_status TEXT NOT NULL DEFAULT 'PENDING',
         created_at TEXT NOT NULL
       )
@@ -169,6 +178,7 @@ class LocalDb {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS expenses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER,
         category TEXT NOT NULL,
         amount REAL NOT NULL,
         spent_on TEXT NOT NULL,
@@ -241,6 +251,7 @@ class LocalDb {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS staff_users (
         id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL DEFAULT '',
         full_name TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'QUALIFIED_PERSON',
         pin TEXT NOT NULL DEFAULT '',
@@ -278,6 +289,93 @@ class LocalDb {
     await db.rawInsert("INSERT OR IGNORE INTO store_settings (id, store_name) VALUES (1, 'PharmaPOS')");
   }
 
+  Future<void> _createV4Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_mutations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_uuid TEXT NOT NULL UNIQUE,
+        endpoint TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        meta TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        error_msg TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS patients (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        server_id INTEGER,
+        store TEXT,
+        name TEXT,
+        phone TEXT,
+        doctor TEXT,
+        valid_until TEXT,
+        meds TEXT
+      )
+    ''');
+  }
+
+  /* ---------------- GENERIC APP->WEB MUTATION QUEUE ---------------- */
+  Future<void> queueMutation({
+    required String clientUuid,
+    required String endpoint,
+    required String kind,
+    required String summary,
+    required Map<String, dynamic> payload,
+    Map<String, dynamic>? meta,
+  }) async {
+    final d = await db;
+    await d.insert(
+      'sync_mutations',
+      {
+        'client_uuid': clientUuid,
+        'endpoint': endpoint,
+        'kind': kind,
+        'summary': summary,
+        'payload': jsonEncode(payload),
+        'meta': jsonEncode(meta ?? {}),
+        'status': 'PENDING',
+        'error_msg': null,
+        'created_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getMutations({String? status}) async {
+    final d = await db;
+    if (status == null) return d.query('sync_mutations', orderBy: 'id DESC');
+    return d.query('sync_mutations', where: 'status = ?', whereArgs: [status], orderBy: 'id ASC');
+  }
+
+  Future<void> markMutationSynced(String uuid) async {
+    final d = await db;
+    await d.update('sync_mutations', {'status': 'SYNCED', 'error_msg': null}, where: 'client_uuid = ?', whereArgs: [uuid]);
+  }
+
+  Future<void> markMutationError(String uuid, String err) async {
+    final d = await db;
+    await d.update('sync_mutations', {'status': 'ERROR', 'error_msg': err}, where: 'client_uuid = ?', whereArgs: [uuid]);
+  }
+
+  Future<void> setExpenseServerId(int localId, int serverId) async {
+    final d = await db;
+    await d.update('expenses', {'server_id': serverId}, where: 'id = ?', whereArgs: [localId]);
+  }
+
+  Future<void> setSupplierServerId(int localId, int serverId) async {
+    final d = await db;
+    await d.update('suppliers', {'server_id': serverId}, where: 'id = ?', whereArgs: [localId]);
+  }
+
+  Future<void> setPatientServerId(int localId, int serverId) async {
+    final d = await db;
+    await d.update('patients', {'server_id': serverId}, where: 'id = ?', whereArgs: [localId]);
+  }
+
   /* ---------------- STORE SETTINGS ---------------- */
   Future<Map<String, dynamic>> getStoreSettings() async {
     final d = await db;
@@ -311,21 +409,29 @@ class LocalDb {
   Future<void> replaceQualifiedPersons(List<Map<String, dynamic>> qps) async {
     final d = await db;
     for (final q in qps) {
+      final uid = _asInt(q['id']);
+      final uname = (q['username'] ?? '').toString();
       await d.insert(
         'staff_users',
         {
-          'id': _asInt(q['id']),
+          'id': uid,
+          'username': uname,
           'full_name': (q['full_name'] ?? '').toString(),
           'role': (q['role'] ?? 'QUALIFIED_PERSON').toString(),
-          'is_active': 1,
+          'is_active': q.containsKey('is_active') ? _asBoolInt(q['is_active']) : 1,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
       await d.update(
         'staff_users',
-        {'full_name': (q['full_name'] ?? '').toString(), 'role': (q['role'] ?? 'QUALIFIED_PERSON').toString(), 'is_active': 1},
+        {
+          if (uname.isNotEmpty) 'username': uname,
+          'full_name': (q['full_name'] ?? '').toString(),
+          'role': (q['role'] ?? 'QUALIFIED_PERSON').toString(),
+          'is_active': q.containsKey('is_active') ? _asBoolInt(q['is_active']) : 1,
+        },
         where: 'id = ?',
-        whereArgs: [_asInt(q['id'])],
+        whereArgs: [uid],
       );
     }
   }
@@ -340,7 +446,7 @@ class LocalDb {
     return d.query('staff_users', orderBy: 'full_name ASC');
   }
 
-  Future<void> saveLocalStaff({int? id, required String fullName, required String role, required String pin, bool active = true}) async {
+  Future<int> saveLocalStaff({int? id, String username = '', required String fullName, required String role, required String pin, bool active = true}) async {
     final d = await db;
     var uid = id;
     if (uid == null) {
@@ -350,9 +456,10 @@ class LocalDb {
     }
     await d.insert(
       'staff_users',
-      {'id': uid, 'full_name': fullName.trim(), 'role': role, 'pin': pin.trim(), 'is_active': active ? 1 : 0},
+      {'id': uid, 'username': username.trim(), 'full_name': fullName.trim(), 'role': role, 'pin': pin.trim(), 'is_active': active ? 1 : 0},
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    return uid;
   }
 
   /* ---------------- SUPPLIERS ---------------- */
@@ -599,6 +706,23 @@ class LocalDb {
         }
       } catch (_) {}
     }
+    for (final m in await d.query('sync_mutations', where: "status = 'PENDING'")) {
+      try {
+        final payload = jsonDecode(m['payload'].toString()) as Map<String, dynamic>;
+        var changed = false;
+        if (_asInt(payload['medicine_id']) == localId) {
+          payload['medicine_id'] = serverId;
+          changed = true;
+        }
+        if (m['endpoint'] == '/api/medicines/delete' && _asInt(payload['id']) == localId) {
+          payload['id'] = serverId;
+          changed = true;
+        }
+        if (changed) {
+          await d.update('sync_mutations', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [m['id']]);
+        }
+      } catch (_) {}
+    }
   }
 
   Future<int> errorCount() async {
@@ -608,7 +732,8 @@ class LocalDb {
     return await cnt('sync_queue', 'status') +
         await cnt('pending_medicines', 'status') +
         await cnt('receiving_queue', 'status') +
-        await cnt('temperature_logs', 'status');
+        await cnt('temperature_logs', 'status') +
+        await cnt('sync_mutations', 'status');
   }
 
   Future<void> markMedicineError(String uuid, String err) async {
@@ -739,23 +864,34 @@ class LocalDb {
         );
       }
 
-      // Sync expenses from web DB cleanly (dedupe by category+amount+spent_on+note).
+      // Sync expenses from web DB cleanly (matching by server_id first, then by category+amount+spent_on+note).
       final srvExpenses = list('expenses');
       if (srvExpenses.isNotEmpty) {
-        final existingKeys = <String>{};
+        final bySrv = <int, int>{};
+        final byKey = <String, int>{};
         for (final ex in await txn.query('expenses')) {
-          existingKeys.add('${ex['category']}|${_asDouble(ex['amount']).toStringAsFixed(2)}|${ex['spent_on']}|${ex['note']}');
+          final sid = _asInt(ex['server_id']);
+          if (sid > 0) bySrv[sid] = _asInt(ex['id']);
+          final k = '${ex['category']}|${_asDouble(ex['amount']).toStringAsFixed(2)}|${ex['spent_on']}|${ex['note']}';
+          byKey[k] = _asInt(ex['id']);
         }
         for (final ex in srvExpenses) {
-          final k = '${ex['category']}|${_asDouble(ex['amount']).toStringAsFixed(2)}|${ex['spent_on']}|${(ex['note'] ?? '').toString()}';
-          if (existingKeys.add(k)) {
-            await txn.insert('expenses', {
-              'category': (ex['category'] ?? 'Other').toString(),
-              'amount': _asDouble(ex['amount']),
-              'spent_on': (ex['spent_on'] ?? '').toString(),
-              'note': (ex['note'] ?? '').toString(),
-              'created_at': DateTime.now().toIso8601String(),
-            });
+          final sid = _asInt(ex['id']);
+          final cat = (ex['category'] ?? 'Other').toString();
+          final amt = _asDouble(ex['amount']);
+          final spent = (ex['spent_on'] ?? '').toString();
+          final note = (ex['note'] ?? '').toString();
+          final k = '$cat|${amt.toStringAsFixed(2)}|$spent|$note';
+          final row = {'server_id': sid > 0 ? sid : null, 'category': cat, 'amount': amt, 'spent_on': spent, 'note': note};
+          if (sid > 0 && bySrv.containsKey(sid)) {
+            await txn.update('expenses', row, where: 'id = ?', whereArgs: [bySrv[sid]]);
+          } else if (byKey.containsKey(k)) {
+            await txn.update('expenses', row, where: 'id = ?', whereArgs: [byKey[k]]);
+            if (sid > 0) bySrv[sid] = byKey[k]!;
+          } else {
+            final newId = await txn.insert('expenses', {...row, 'created_at': DateTime.now().toIso8601String()});
+            if (sid > 0) bySrv[sid] = newId;
+            byKey[k] = newId;
           }
         }
       }
@@ -822,8 +958,37 @@ class LocalDb {
     }
 
     await replaceSuppliers(list('suppliers'));
-    await replaceQualifiedPersons(list('qps'));
+    if (data['users'] is List && (data['users'] as List).isNotEmpty) {
+      await replaceQualifiedPersons(list('users'));
+    } else {
+      await replaceQualifiedPersons(list('qps'));
+    }
     if (data['store'] is Map) await saveStoreSettings(Map<String, dynamic>.from(data['store'] as Map));
+
+    // Sync patients from web DB cleanly.
+    final srvPatients = list('patients');
+    if (srvPatients.isNotEmpty) {
+      final storeName = ((data['store'] as Map?)?['store_name'] ?? 'PharmaPOS').toString();
+      for (final pt in srvPatients) {
+        final sid = _asInt(pt['id']);
+        if (sid <= 0) continue;
+        final row = {
+          'server_id': sid,
+          'store': storeName,
+          'name': (pt['name'] ?? '').toString(),
+          'phone': (pt['phone'] ?? '').toString(),
+          'doctor': (pt['doctor_name'] ?? '').toString(),
+          'valid_until': (pt['valid_until'] ?? '').toString(),
+          'meds': jsonEncode(pt['meds'] is Map ? pt['meds'] : {}),
+        };
+        final exist = await d.query('patients', where: 'server_id = ?', whereArgs: [sid], limit: 1);
+        if (exist.isEmpty) {
+          await d.insert('patients', row);
+        } else {
+          await d.update('patients', row, where: 'id = ?', whereArgs: [exist.first['id']]);
+        }
+      }
+    }
   }
 
   /* ---------------- SALES / RETURNS ---------------- */
@@ -949,11 +1114,12 @@ class LocalDb {
       'name': name.trim(),
       'phone': phone.trim(),
       'balance': opening,
+      'opening_balance': opening,
       'sync_status': 'PENDING',
       'created_at': DateTime.now().toIso8601String(),
     });
     if (opening > 0) {
-      await d.insert('customer_ledger', {'customer_id': id, 'amount': opening, 'note': 'Opening balance', 'created_at': DateTime.now().toIso8601String()});
+      await d.insert('customer_ledger', {'customer_id': id, 'amount': opening, 'note': 'Previous balance', 'created_at': DateTime.now().toIso8601String()});
     }
     return id;
   }
@@ -988,12 +1154,23 @@ class LocalDb {
         }
       } catch (_) {}
     }
+    // Rewrite any queued customer ledger mutations referencing this local customer ID.
+    for (final m in await d.query('sync_mutations', where: "status = 'PENDING'")) {
+      try {
+        final meta = jsonDecode(m['meta'].toString()) as Map<String, dynamic>;
+        if (_asInt(meta['local_customer_id']) == localId) {
+          final payload = jsonDecode(m['payload'].toString()) as Map<String, dynamic>;
+          payload['customer_id'] = serverId;
+          await d.update('sync_mutations', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [m['id']]);
+        }
+      } catch (_) {}
+    }
   }
 
   /* ---------------- EXPENSES & RECEIVING ---------------- */
-  Future<void> addExpense({required String category, required double amount, required String spentOn, required String note}) async {
+  Future<int> addExpense({required String category, required double amount, required String spentOn, required String note, int? serverId}) async {
     final d = await db;
-    await d.insert('expenses', {'category': category, 'amount': amount, 'spent_on': spentOn, 'note': note.trim(), 'created_at': DateTime.now().toIso8601String()});
+    return d.insert('expenses', {'server_id': serverId, 'category': category, 'amount': amount, 'spent_on': spentOn, 'note': note.trim(), 'created_at': DateTime.now().toIso8601String()});
   }
 
   Future<void> deleteExpense(int id) async {
@@ -1169,7 +1346,8 @@ class LocalDb {
         await cnt('pending_medicines', 'status') +
         await cnt('receiving_queue', 'status') +
         await cnt('customers', 'sync_status') +
-        await cnt('temperature_logs', 'status');
+        await cnt('temperature_logs', 'status') +
+        await cnt('sync_mutations', 'status');
   }
 
   Future<void> retryErrors() async {
@@ -1178,6 +1356,7 @@ class LocalDb {
     await d.update('pending_medicines', {'status': 'PENDING', 'error_msg': null}, where: "status = 'ERROR'");
     await d.update('receiving_queue', {'status': 'PENDING', 'error_msg': null}, where: "status = 'ERROR'");
     await d.update('temperature_logs', {'status': 'PENDING', 'error_msg': null}, where: "status = 'ERROR'");
+    await d.update('sync_mutations', {'status': 'PENDING', 'error_msg': null}, where: "status = 'ERROR'");
   }
 
   Future<void> clearSyncedHistory() async {
@@ -1186,6 +1365,7 @@ class LocalDb {
     await d.delete('pending_medicines', where: "status = 'SYNCED'");
     await d.delete('receiving_queue', where: "status = 'SYNCED'");
     await d.delete('temperature_logs', where: "status = 'SYNCED'");
+    await d.delete('sync_mutations', where: "status = 'SYNCED'");
   }
 
   Future<Map<String, dynamic>> dashboardStats({int periodDays = 1}) async {
