@@ -56,6 +56,101 @@ jobs:
             src.resize((px, px), Image.LANCZOS).save(os.path.join(path, "ic_launcher.png"), "PNG")
           PY
 
+      - name: Configure permanent Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set yet — building unsigned/debug-signed APK. Add the 4 ANDROID_* secrets in GitHub Settings -> Secrets -> Actions so future updates install smoothly."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > android/app/upload-keystore.p12
+          cat > android/key.properties <<EOF
+          storePassword=$ANDROID_STORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=upload-keystore.p12
+          storeType=PKCS12
+          EOF
+          python3 - <<'PY'
+          import pathlib, re
+          kts = pathlib.Path("android/app/build.gradle.kts")
+          gr = pathlib.Path("android/app/build.gradle")
+          if kts.exists():
+              s = kts.read_text(encoding="utf-8")
+              if "keystoreProperties" not in s:
+                  imports = "import java.util.Properties\nimport java.io.FileInputStream\n\n"
+                  props_block = (
+                      "val keystoreProperties = Properties()\n"
+                      'val keystorePropertiesFile = rootProject.file("key.properties")\n'
+                      "if (keystorePropertiesFile.exists()) {\n"
+                      "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
+                      "}\n\n"
+                  )
+                  s = imports + s.replace("android {", props_block + "android {", 1)
+                  signing_block = (
+                      "    signingConfigs {\n"
+                      '        create("release") {\n'
+                      "            if (keystorePropertiesFile.exists()) {\n"
+                      '                keyAlias = keystoreProperties.getProperty("keyAlias")\n'
+                      '                keyPassword = keystoreProperties.getProperty("keyPassword")\n'
+                      '                storeFile = file(keystoreProperties.getProperty("storeFile"))\n'
+                      '                storePassword = keystoreProperties.getProperty("storePassword")\n'
+                      '                storeType = keystoreProperties.getProperty("storeType", "PKCS12")\n'
+                      "            }\n"
+                      "        }\n"
+                      "    }\n\n"
+                      "    buildTypes {"
+                  )
+                  s = s.replace("    buildTypes {", signing_block, 1)
+                  s = re.sub(
+                      r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                      'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+                      s,
+                  )
+                  kts.write_text(s, encoding="utf-8")
+                  print("Patched build.gradle.kts for permanent release signing.")
+          elif gr.exists():
+              s = gr.read_text(encoding="utf-8")
+              if "keystoreProperties" not in s:
+                  props_block = (
+                      "def keystoreProperties = new Properties()\n"
+                      "def keystorePropertiesFile = rootProject.file('key.properties')\n"
+                      "if (keystorePropertiesFile.exists()) {\n"
+                      "    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n"
+                      "}\n\n"
+                  )
+                  s = s.replace("android {", props_block + "android {", 1)
+                  signing_block = (
+                      "    signingConfigs {\n"
+                      "        release {\n"
+                      "            if (keystorePropertiesFile.exists()) {\n"
+                      "                keyAlias keystoreProperties['keyAlias']\n"
+                      "                keyPassword keystoreProperties['keyPassword']\n"
+                      "                storeFile file(keystoreProperties['storeFile'])\n"
+                      "                storePassword keystoreProperties['storePassword']\n"
+                      "                storeType keystoreProperties['storeType'] ?: 'PKCS12'\n"
+                      "            }\n"
+                      "        }\n"
+                      "    }\n\n"
+                      "    buildTypes {"
+                  )
+                  s = s.replace("    buildTypes {", signing_block, 1)
+                  s = s.replace(
+                      "signingConfig = signingConfigs.debug",
+                      "signingConfig = keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug",
+                  )
+                  s = s.replace(
+                      "signingConfig signingConfigs.debug",
+                      "signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug",
+                  )
+                  gr.write_text(s, encoding="utf-8")
+                  print("Patched build.gradle for permanent release signing.")
+          PY
+
       - name: Install packages & analyze
         run: |
           rm -rf test
@@ -148,13 +243,15 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.7.0-latest
-          name: PharmaPOS Native v3.7.0 (Full Two-Way App <-> Web Sync)
+          tag_name: v3.8.0-latest
+          name: PharmaPOS Native v3.8.0 (Signed APK Ready + Full Web Receiving, Inventory & AI)
           body: |
-            Offline-first PharmaPOS Native v3.7.0 — full **two-way** sync (App → Web AND Web → App) for medicines, stock adjustments, deletes, sales, returns, Udhar customers/payments/opening balances, expenses & deletes, suppliers, recalls/quarantine, cold-chain logs, patients, staff/PINs, and store settings via a persistent SQLite offline mutation queue.
-            - **Windows PC (One-Click Installer):** Download and run **`PharmaPOS-Setup.exe`** — automatically installs the app, ALL required DLLs, the PharmaPOS logo icon, Start Menu entry, and a **Desktop shortcut**.
-            - **Android:** Download and install **`PharmaPOS-Android.apk`**.
-            - **Windows Portable (optional):** `PharmaPOS-Windows-x64.zip`.
+            PharmaPOS Native v3.8.0:
+            - **Android Release Signing:** CI now signs APKs with your permanent `ANDROID_*` GitHub Actions Secrets (`PKCS12`) so future updates install smoothly over existing installs without uninstalling.
+            - **Full Web-Parity Stock Receiving:** Search local store + DRAP/shared catalog, GTIN/2D GS1 barcode scan bar, **Scan Bill with AI**, **Scan Box with AI**, inline new medicine creation with **AI Rx & Schedule Check**, Rack/TP/Cost/MRP/Margin %, Legacy vs Serialized 2D pack scanning.
+            - **Full Inventory, Products & AI Features:** **Auto-Fill from Package (AI photos/name)**, DRAP Quick-copy with clickable pack GTIN chips, **Search with AI**, **Search Google**, **AI Rx/Schedule Classifier**, **Ask AI** business advisor tab, CSV export, and extended filters (`Recalled`, `Controlled`, `Cold Chain`).
+            - **Windows PC Installer:** `PharmaPOS-Setup.exe` (bundles EXE + DLLs + logo + Desktop shortcut).
+            - **Android:** `PharmaPOS-Android.apk`.
           files: |
             dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk

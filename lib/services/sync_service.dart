@@ -558,6 +558,50 @@ class SyncService {
     }
   }
 
+  Future<Map<String, dynamic>> apiGet(String path, {Duration timeout = const Duration(seconds: 20)}) async {
+    if (offlineDemo || serverUrl.isEmpty) {
+      throw Exception('Connect to your web server to use this feature.');
+    }
+    final state = await _refreshSession();
+    if (state == false) throw Exception('Session expired. Please sign in again.');
+    if (state == null) throw Exception('Cannot reach server right now.');
+    final res = await http.get(Uri.parse('$serverUrl$path'), headers: _headers()).timeout(timeout);
+    _captureCookie(res);
+    if (res.statusCode == 401) {
+      sessionExpired = true;
+      _notify();
+      throw Exception('Session expired. Please sign in again.');
+    }
+    final data = _safeJson(res.body);
+    if (res.statusCode == 200 && data != null && data['ok'] != false) {
+      return data;
+    }
+    throw Exception((data?['error'] ?? 'Request failed (HTTP ${res.statusCode})').toString());
+  }
+
+  Future<Map<String, dynamic>> apiPost(String path, Map<String, dynamic> body, {Duration timeout = const Duration(seconds: 45)}) async {
+    if (offlineDemo || serverUrl.isEmpty) {
+      throw Exception('Connect to your web server to use AI & catalog features.');
+    }
+    final state = await _refreshSession();
+    if (state == false) throw Exception('Session expired. Please sign in again.');
+    if (state == null) throw Exception('Cannot reach server right now.');
+    final res = await http
+        .post(Uri.parse('$serverUrl$path'), headers: _headers(json: true), body: jsonEncode(body))
+        .timeout(timeout);
+    _captureCookie(res);
+    if (res.statusCode == 401) {
+      sessionExpired = true;
+      _notify();
+      throw Exception('Session expired. Please sign in again.');
+    }
+    final data = _safeJson(res.body);
+    if (res.statusCode == 200 && data != null && data['ok'] != false) {
+      return data;
+    }
+    throw Exception((data?['error'] ?? 'Request failed (HTTP ${res.statusCode})').toString());
+  }
+
   Future<String?> postDirect(String path, Map<String, dynamic> body) async {
     if (offlineDemo || serverUrl.isEmpty) return null;
     try {
