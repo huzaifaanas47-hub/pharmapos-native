@@ -211,7 +211,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     var aiBusy = false;
     var aiNote = '';
     final mfrFocus = FocusNode();
-    final companies = _meds.map((m) => (m['manufacturer'] ?? '').toString().trim()).where((c) => c.isNotEmpty && c != 'General').toSet().toList()..sort();
+    final companies = (await LocalDb.instance.getMedicines()).map((m) => (m['manufacturer'] ?? '').toString().trim()).where((c) => c.isNotEmpty && c != 'General').toSet().toList()..sort();
     final openBatchCtrl = TextEditingController(text: 'B-${DateFormat('yyyyMM').format(DateTime.now())}');
     final openExpCtrl = TextEditingController(text: DateFormat('yyyy-MM').format(DateTime.now().add(const Duration(days: 365))));
     final openQtyCtrl = TextEditingController(text: '1');
