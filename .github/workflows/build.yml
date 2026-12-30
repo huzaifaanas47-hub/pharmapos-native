@@ -30,6 +30,8 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android --org com.pharmapos --project-name pharmapos_native .
           fi
+          # R8 must not strip the ML Kit barcode classes, or the camera fails in release builds
+          printf '%s\n' '-keep class com.google.mlkit.** { *; }' '-keep class com.google.android.gms.internal.mlkit_vision_barcode** { *; }' >> android/app/proguard-rules.pro
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application android:usesCleartextTraffic="true"|' "$MANIFEST"

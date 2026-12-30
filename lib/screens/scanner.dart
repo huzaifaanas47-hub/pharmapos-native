@@ -95,7 +95,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Scan to bill')),
         body: Column(children: [
-          Expanded(child: MobileScanner(onDetect: _read)),
+          Expanded(child: ScanCamera(onDetect: _read)),
           Padding(padding: const EdgeInsets.all(16), child: Text(_status, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18))),
           Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Back to bill'))),
         ]),
@@ -189,8 +189,41 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
               SizedBox(width: 110, child: TextField(controller: _pin, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Code'))),
             ]),
           ),
-          Expanded(child: MobileScanner(onDetect: _send)),
+          Expanded(child: ScanCamera(onDetect: _send)),
           Padding(padding: const EdgeInsets.all(20), child: Text(_status, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
         ]),
+      );
+}
+
+/// Camera view that says why it failed and lets the user retry.
+class ScanCamera extends StatefulWidget {
+  const ScanCamera({super.key, required this.onDetect});
+  final void Function(BarcodeCapture) onDetect;
+  @override
+  State<ScanCamera> createState() => _ScanCameraState();
+}
+
+class _ScanCameraState extends State<ScanCamera> {
+  int _try = 0;
+
+  @override
+  Widget build(BuildContext context) => MobileScanner(
+        key: ValueKey(_try),
+        onDetect: widget.onDetect,
+        errorBuilder: (context, error, child) => Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(
+                error.errorCode == MobileScannerErrorCode.permissionDenied
+                    ? 'Camera is blocked. Open phone Settings > Apps > PharmaPOS > Permissions and allow Camera.'
+                    : 'Camera failed: ${error.errorCode.name} ${error.errorDetails?.message ?? ''}',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: () => setState(() => _try++), child: const Text('Try again')),
+            ]),
+          ),
+        ),
       );
 }
