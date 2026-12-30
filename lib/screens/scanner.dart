@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/sync_service.dart';
 
 const _port = 8765;
 
@@ -22,11 +25,57 @@ class ScanHost {
   static HttpServer? _server;
   static final pin = '${100000 + Random.secure().nextInt(900000)}';
   static int _fails = 0;
+  static Timer? _timer;
+  static bool _polling = false;
+
+  static String? get _relay {
+    final base = SyncService.instance.serverUrl.replaceFirst(RegExp(r'(/index\.php)?/*$'), '');
+    return base.startsWith('https://') ? '$base/scan_relay.php' : null;
+  }
+
+  /// Starts polling the relay. Without [create], only if a phone was linked before.
+  static Future<String?> startRelay({bool create = false}) async {
+    final url = _relay;
+    if (url == null) return null;
+    final p = await SharedPreferences.getInstance();
+    var code = p.getString('relay_pin');
+    if (code == null) {
+      if (!create) return null;
+      final rnd = Random.secure();
+      code = List.generate(12, (_) => rnd.nextInt(10)).join();
+    }
+    final uri = Uri.parse(url).replace(queryParameters: {'pin': code, 'poll': '1'});
+    try {
+      final res = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200 || jsonDecode(res.body) is! List) return null;
+    } catch (_) {
+      return null; // relay file not uploaded, or offline
+    }
+    await p.setString('relay_pin', code);
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) async {
+      if (_polling || onCode == null) return;
+      _polling = true;
+      try {
+        final res = await http.get(uri).timeout(const Duration(seconds: 6));
+        for (final c in jsonDecode(res.body) as List) {
+          await onCode?.call('$c');
+        }
+      } catch (_) {}
+      _polling = false;
+    });
+    return 'pharmapos://link?pin=$code&url=${Uri.encodeComponent(url)}';
+  }
 
   static Future<void> show(BuildContext context) async {
     String body;
     String? qr;
+    final online = await startRelay(create: true);
     try {
+      if (online != null) {
+        qr = online;
+        body = 'On the phone, open the scanner and scan this QR. It works on any network. Keep the counter open.';
+      } else {
       if (_server == null) {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, _port);
         _server!.listen((r) async {
@@ -44,7 +93,8 @@ class ScanHost {
       final nets = await NetworkInterface.list(type: InternetAddressType.IPv4);
       final ips = nets.expand((n) => n.addresses).map((a) => a.address).join('\n');
       qr = 'pharmapos://link?pin=$pin&hosts=${ips.split('\n').join(',')}';
-      body = 'On the old phone, open PharmaPOS and tap "Use as scanner".\n\nPC address:\n$ips\n\nCode: $pin';
+      body = 'On the old phone, open PharmaPOS and tap "Use as scanner".\n\nPC address:\n$ips\n\nCode: $pin\n\nSame Wi-Fi only. For any network, sign in with your https server and upload scan_relay.php to it.';
+      }
     } catch (e) {
       body = 'Could not start the scanner link: $e';
     }
@@ -60,6 +110,14 @@ class ScanHost {
       ),
     )));
   }
+}
+
+/// Android start mode: 'pos', 'scan', or null before the user chooses.
+final appMode = ValueNotifier<String?>(null);
+
+Future<void> setMode(String mode) async {
+  appMode.value = mode;
+  await (await SharedPreferences.getInstance()).setString('app_mode', mode);
 }
 
 /// Phone counter: scan straight into this phone's bill.
@@ -132,10 +190,15 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
     if (_linking) return;
     _linking = true;
     final pin = qr.queryParameters['pin'] ?? '';
+    final url = qr.queryParameters['url'];
     var msg = 'PC not reached. Use the same Wi-Fi and allow PharmaPOS in Windows Firewall.';
-    for (final host in (qr.queryParameters['hosts'] ?? '').split(',')) {
+    if (url != null) msg = 'Server not reached. Check the internet and that the POS page is open.';
+    for (final host in url != null ? [url] : (qr.queryParameters['hosts'] ?? '').split(',')) {
       try {
-        final r = await http.get(Uri(scheme: 'http', host: host, port: _port, queryParameters: {'pin': pin, 'code': ''})).timeout(const Duration(seconds: 2));
+        final query = {'pin': pin, 'code': ''};
+        final uri = url != null ? Uri.parse(url).replace(queryParameters: query) : Uri(scheme: 'http', host: host, port: _port, queryParameters: query);
+        if (url != null && uri.scheme != 'https') break;
+        final r = await http.get(uri).timeout(Duration(seconds: url != null ? 10 : 2));
         if (r.statusCode != 200) continue;
         _ip.text = host;
         _pin.text = pin;
@@ -179,7 +242,18 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Phone scanner')),
+        appBar: AppBar(actions: [
+          ValueListenableBuilder<String?>(
+            valueListenable: appMode,
+            builder: (context, mode, _) => TextButton(
+              onPressed: () {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                setMode(mode == 'scan' ? 'pos' : 'scan');
+              },
+              child: Text(mode == 'scan' ? 'Full POS' : 'Scanner only'),
+            ),
+          ),
+        ], title: const Text('Phone scanner')),
         body: Column(children: [
           Padding(
             padding: const EdgeInsets.all(12),

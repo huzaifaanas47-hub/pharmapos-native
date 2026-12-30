@@ -16,8 +16,8 @@ if ($poll) {
     $list = [];
 } else {
     $code = substr((string)($_GET['code'] ?? ''), 0, 200);
-    if (count($list) < 50) $list[] = $code;
-    echo 'Sent to web POS';
+    if ($code !== '' && count($list) < 50) $list[] = $code;
+    echo $code === '' ? 'Connected. Scan a medicine.' : 'Sent: ' . $code;
 }
 ftruncate($h, 0); rewind($h); fwrite($h, json_encode($list)); touch($file);
 flock($h, LOCK_UN);

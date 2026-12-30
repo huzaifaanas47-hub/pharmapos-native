@@ -13,6 +13,7 @@ import 'screens/receiving_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/scanner.dart';
 import 'update.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/patients_screen.dart';
 import 'services/sync_service.dart';
 import 'theme.dart';
@@ -118,17 +119,37 @@ class _RootGateState extends State<_RootGate> {
   void initState() {
     super.initState();
     sync.addListener(_onSync);
+    appMode.addListener(_onSync);
+    SharedPreferences.getInstance().then((p) => appMode.value = p.getString('app_mode'));
+    if (Platform.isWindows) ScanHost.startRelay();
     WidgetsBinding.instance.addPostFrameCallback((_) => checkForUpdate(context));
   }
 
   @override
   void dispose() {
     sync.removeListener(_onSync);
+    appMode.removeListener(_onSync);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => sync.isLoggedIn ? const HomeShell() : const LoginScreen();
+  Widget build(BuildContext context) {
+    if (Platform.isAndroid && appMode.value == 'scan') return const PhoneScannerPage();
+    if (Platform.isAndroid && appMode.value == null) {
+      return Scaffold(
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('How will you use this phone?', style: TextStyle(fontSize: 20)),
+            const SizedBox(height: 24),
+            FilledButton.icon(onPressed: () => setMode('scan'), icon: const Icon(Icons.qr_code_scanner), label: const Text('Scanner only')),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(onPressed: () => setMode('pos'), icon: const Icon(Icons.point_of_sale), label: const Text('Full POS')),
+          ]),
+        ),
+      );
+    }
+    return sync.isLoggedIn ? const HomeShell() : const LoginScreen();
+  }
 }
 
 /* ---------------- LOGIN ---------------- */
