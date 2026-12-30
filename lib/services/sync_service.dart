@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../db/local_db.dart';
+import 'license.dart';
 
 class SyncResult {
   final int syncedSales;
@@ -62,6 +63,8 @@ class SyncService {
   String trialEndsAt = '';
   String referralCode = '';
   bool offlineDemo = false;
+  String? lockReason;
+  DateTime? _lastSeen;
   bool serverOutdated = false;
   String _cookie = '';
   String _csrf = '';
@@ -83,6 +86,34 @@ class SyncService {
     dataVersion.value++;
   }
 
+  /// Locks or unlocks from the saved expiry date. Needs no internet.
+  Future<void> checkLicense() async {
+    final now = DateTime.now();
+    final reason = username.isEmpty ? null : licenseLock(plan: plan, status: planStatus, endsAt: trialEndsAt, now: now, lastSeen: _lastSeen);
+    if (_lastSeen == null || now.isAfter(_lastSeen!)) {
+      final save = _lastSeen == null || now.difference(_lastSeen!).inSeconds >= 60;
+      _lastSeen = now;
+      if (save) (await SharedPreferences.getInstance()).setInt('last_seen', now.millisecondsSinceEpoch);
+    }
+    if (reason != lockReason) {
+      lockReason = reason;
+      _notify();
+    }
+  }
+
+  /// The server has just answered, so its dates and this device's clock are accepted afresh.
+  Future<void> _serverConfirmed() async {
+    _lastSeen = null;
+    await checkLicense();
+    _notify();
+  }
+
+  /// "Check again" on the lock screen.
+  Future<String?> recheck() async {
+    if (await _refreshSession() == true) return lockReason == null ? null : 'The server still shows this subscription as ended.';
+    return 'Could not check. Connect to the internet, or sign out and sign in again.';
+  }
+
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     serverUrl = prefs.getString('server_url') ?? '';
@@ -94,7 +125,10 @@ class SyncService {
     planStatus = prefs.getString('plan_status') ?? '';
     trialEndsAt = prefs.getString('trial_ends_at') ?? '';
     referralCode = prefs.getString('referral_code') ?? '';
-    offlineDemo = prefs.getBool('offline_demo') ?? false;
+    // Demo mode never expired, so it is gone. An old demo session has to sign in.
+    offlineDemo = false;
+    final seen = prefs.getInt('last_seen');
+    _lastSeen = seen == null ? null : DateTime.fromMillisecondsSinceEpoch(seen);
     autoSync = prefs.getBool('auto_sync') ?? true;
     _cookie = prefs.getString('session_cookie') ?? '';
     _csrf = prefs.getString('csrf_token') ?? '';
@@ -102,6 +136,8 @@ class SyncService {
     lastSyncAt = prefs.getString('last_sync_at');
     lastSyncMessage = prefs.getString('last_sync_msg');
     if (lastSyncAt != null) lastSyncTime = DateTime.tryParse(lastSyncAt!);
+
+    await checkLicense();
 
     try {
       final conn = await _connectivity.checkConnectivity();
@@ -125,6 +161,7 @@ class SyncService {
     // The instant anything changes on the web DB, it pulls fresh data and refreshes every screen.
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      checkLicense();
       if (!autoSync || !isLoggedIn || offlineDemo || sessionExpired || isSyncing) return;
       _ticks++;
       _smartCheckForChanges();
@@ -290,36 +327,6 @@ class SyncService {
     }
   }
 
-  Future<void> startOfflineDemo() async {
-    offlineDemo = true;
-    sessionExpired = false;
-    username = 'demo';
-    fullName = 'Demo Pharmacist';
-    role = 'ADMIN';
-    storeName = 'Demo Pharmacy';
-    plan = 'DEMO';
-    planStatus = 'TRIAL';
-    trialEndsAt = '';
-    referralCode = 'DEM1234';
-    await LocalDb.instance.seedDemoCatalog();
-    await LocalDb.instance.saveStoreSettings({
-      'store_name': storeName,
-      'address': 'Main Market, Lahore',
-      'phone': '0300-1234567',
-      'drug_license_no': 'DL-DEMO-01',
-      'license_expiry': '2028-12-31',
-      'license_type': 'FORM_9_PHARMACY'
-    });
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('offline_demo', true);
-    await prefs.setString('username', username);
-    await prefs.setString('full_name', fullName);
-    await prefs.setString('store_name', storeName);
-    await prefs.setString('referral_code', referralCode);
-    _bumpDataVersion();
-    _notify();
-  }
-
   Future<String?> login({required String baseUrl, required String user, required String password}) async {
     var base = _cleanBase(baseUrl);
     if (base.isEmpty || (!base.startsWith('http://') && !base.startsWith('https://'))) {
@@ -380,6 +387,7 @@ class SyncService {
       sessionExpired = false;
       isOnline = true;
       _supportsSyncVersion = true;
+      await _serverConfirmed();
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('server_url', serverUrl);
@@ -415,7 +423,11 @@ class SyncService {
     planStatus = '';
     trialEndsAt = '';
     referralCode = '';
+    lockReason = null;
     final prefs = await SharedPreferences.getInstance();
+    for (final k in ['username', 'plan', 'plan_status', 'trial_ends_at']) {
+      await prefs.remove(k);
+    }
     await prefs.remove('session_cookie');
     await prefs.remove('csrf_token');
     await prefs.remove('last_server_version');
@@ -438,6 +450,21 @@ class SyncService {
         final b = _safeJson(res.body);
         lastSyncMessage = (b?['error'] ?? 'Plan expired or suspended.').toString();
         sessionExpired = true;
+        // Remember the website's refusal, so the app stays locked without internet too.
+        final error = lastSyncMessage!.toLowerCase();
+        if (error.contains('suspended') || error.contains('subscription')) {
+          final prefs = await SharedPreferences.getInstance();
+          if (error.contains('suspended')) {
+            planStatus = 'SUSPENDED';
+          } else {
+            plan = 'EXPIRED';
+            trialEndsAt = DateTime.now().subtract(const Duration(days: 1)).toString();
+          }
+          await prefs.setString('plan', plan);
+          await prefs.setString('plan_status', planStatus);
+          await prefs.setString('trial_ends_at', trialEndsAt);
+          await checkLicense();
+        }
         return false;
       }
       if (res.statusCode != 200) return null;
@@ -461,6 +488,7 @@ class SyncService {
       await prefs.setString('plan_status', planStatus);
       await prefs.setString('trial_ends_at', trialEndsAt);
       await prefs.setString('referral_code', referralCode);
+      await _serverConfirmed();
       return true;
     } catch (_) {
       isOnline = false;

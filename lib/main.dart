@@ -16,11 +16,15 @@ import 'update.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/patients_screen.dart';
 import 'services/sync_service.dart';
+import 'services/trust.dart';
+import 'screens/web_features.dart';
 import 'theme.dart';
 import 'utils/export_util.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await trustPublicRoots();
+  if ((await SharedPreferences.getInstance()).getBool('dark_mode') == false) AppColors.themeMode.value = ThemeMode.light;
   await LocalDb.instance.db;
   await SyncService.instance.init();
   runApp(const PharmaPosApp());
@@ -28,64 +32,6 @@ void main() async {
 
 class PharmaPosApp extends StatelessWidget {
   const PharmaPosApp({super.key});
-
-  ThemeData _darkTheme() => ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: AppColors.bg,
-        colorScheme: const ColorScheme.dark(
-          primary: AppColors.accent,
-          secondary: AppColors.indigo,
-          surface: AppColors.surface,
-          error: AppColors.bad,
-        ),
-        visualDensity: VisualDensity.standard,
-        filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-        outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 44), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))),
-        navigationRailTheme: NavigationRailThemeData(indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), indicatorColor: AppColors.accent.withOpacity(0.18)),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: AppColors.field,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.accent, width: 1.5)),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        ),
-        cardTheme: CardThemeData(
-          color: AppColors.card,
-          elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppColors.border)),
-        ),
-        dialogTheme: DialogThemeData(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: AppColors.border)),
-        ),
-      );
-
-  ThemeData _lightTheme() => ThemeData.light(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFFF1F5F9),
-        colorScheme: const ColorScheme.light(
-          primary: Color(0xFF0F766E),
-          secondary: AppColors.indigo,
-          surface: Colors.white,
-          error: Color(0xFFDC2626),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFF0F766E), width: 1.5)),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        ),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Color(0xFFE2E8F0))),
-        ),
-        dialogTheme: DialogThemeData(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        ),
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -95,11 +41,82 @@ class PharmaPosApp extends StatelessWidget {
         title: 'PharmaPOS',
         debugShowCheckedModeBanner: false,
         themeMode: mode,
-        theme: _lightTheme(),
-        darkTheme: _darkTheme(),
+        theme: appTheme(Brightness.light),
+        darkTheme: appTheme(Brightness.dark),
         home: const _RootGate(),
+        builder: (_, child) => _LicenseGate(child: child!),
       ),
     );
+  }
+}
+
+/// Sits above every screen and dialog, so nothing stays usable after the subscription ends.
+class _LicenseGate extends StatefulWidget {
+  final Widget child;
+  const _LicenseGate({required this.child});
+  @override
+  State<_LicenseGate> createState() => _LicenseGateState();
+}
+
+class _LicenseGateState extends State<_LicenseGate> {
+  final sync = SyncService.instance;
+  String? _message;
+  bool _busy = false;
+  void _onSync() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    sync.addListener(_onSync);
+  }
+
+  @override
+  void dispose() {
+    sync.removeListener(_onSync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = sync.isLoggedIn && sync.lockReason != null;
+    return Stack(children: [
+      ExcludeFocus(excluding: locked, child: widget.child),
+      if (locked)
+        Positioned.fill(
+          child: Scaffold(
+            body: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const Icon(Icons.lock_clock, size: 56, color: AppColors.warn),
+                    const SizedBox(height: 16),
+                    Text(sync.lockReason!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    const Text('Renew the plan, then connect to the internet and check again. Your data on this device is kept.', textAlign: TextAlign.center),
+                    if (_message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_message!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.bad))),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() => _busy = true);
+                              final m = await sync.recheck();
+                              if (mounted) setState(() { _busy = false; _message = m; });
+                            },
+                      child: Text(_busy ? 'Checking…' : 'Check again'),
+                    ),
+                    TextButton(onPressed: () => sync.logout(), child: const Text('Sign out')),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ]);
   }
 }
 
@@ -280,15 +297,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         icon: const Icon(Icons.qr_code_scanner),
                         label: const Text('Use as scanner'),
                       ),
-                    const SizedBox(height: 14),
-                    const Divider(),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : () => SyncService.instance.startOfflineDemo(),
-                      icon: const Icon(Icons.offline_bolt_outlined, color: AppColors.ok),
-                      label: const Text('Try Offline Demo Mode (SQLite)', style: TextStyle(color: AppColors.ok)),
-                      style: OutlinedButton.styleFrom(side: BorderSide(color: AppColors.ok.withOpacity(0.45)), padding: const EdgeInsets.symmetric(vertical: 13), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                    ),
                   ],
                 ),
               ),
@@ -2045,6 +2053,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: isDark,
                 onChanged: (v) {
                   AppColors.themeMode.value = v ? ThemeMode.dark : ThemeMode.light;
+                  SharedPreferences.getInstance().then((p) => p.setBool('dark_mode', v));
                   setState(() {});
                 },
               ),
@@ -2072,6 +2081,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        const WebFeatures(),
         const SizedBox(height: 12),
         Card(
           child: Padding(

@@ -76,7 +76,7 @@ class _RecLine {
   final mrpCtrl = TextEditingController();
   final serialInputCtrl = TextEditingController();
   bool legacy = true;
-  bool legacyConfirmed = true;
+  bool legacyConfirmed = false;
   bool fromBill = false;
   String barcode = '';
   String hint = '';

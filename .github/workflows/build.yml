@@ -2,7 +2,7 @@ name: Build Native Android APK & Windows Installer EXE
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, fix-3.13 ]
   workflow_dispatch:
 
 permissions:
@@ -155,13 +155,15 @@ jobs:
 
       - name: Install packages & analyze
         run: |
-          rm -rf test
           flutter pub get
+          flutter test test/license_test.dart
+          rm -f test/widget_test.dart
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
         run: |
-          flutter build apk --release --dart-define=APP_VERSION=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)
+          set -o pipefail
+          flutter build apk --release --dart-define=APP_VERSION=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml) 2>&1 | tee build.log || { grep -E 'Error:|What went wrong|^lib/' -A2 build.log | head -40 | tr '\n' '~' | sed 's/~/%0A/g' | sed 's/^/::error::/'; exit 1; }
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk PharmaPOS-Android.apk
@@ -216,11 +218,30 @@ jobs:
       - name: Compile single-file PharmaPOS-Setup.exe installer
         shell: pwsh
         run: |
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile installer\vc_redist.x64.exe
+          if ((Get-AuthenticodeSignature installer\vc_redist.x64.exe).Status -ne 'Valid') { throw 'vc_redist signature is not valid' }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:APP_VERSION" "installer\pharmapos.iss"
           if (-not (Test-Path "dist\PharmaPOS-Setup.exe")) {
             throw "PharmaPOS-Setup.exe was not generated."
           }
           Get-Item "dist\PharmaPOS-Setup.exe" | Format-List Name, Length
+
+      - name: Install it and start it
+        shell: pwsh
+        run: |
+          $p = Start-Process .\dist\PharmaPOS-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exit code $($p.ExitCode)" }
+          Start-Sleep 5
+          $exe = "$env:ProgramFiles\PharmaPOS\pharmapos_native.exe"
+          if (-not (Test-Path $exe)) { throw 'App was not installed' }
+          if (-not (Test-Path "$env:Public\Desktop\PharmaPOS.lnk")) { throw 'No desktop shortcut' }
+          if (-not (Get-NetFirewallRule -DisplayName 'PharmaPOS phone scanner' -ErrorAction SilentlyContinue)) { throw 'No firewall rule' }
+          $app = Get-Process pharmapos_native -ErrorAction SilentlyContinue
+          if (-not $app) { Start-Process $exe }
+          Start-Sleep 20
+          if (-not (Get-Process pharmapos_native -ErrorAction SilentlyContinue)) { throw 'App closed on start' }
+          Stop-Process -Name pharmapos_native -Force
+          Write-Host '::notice::Installed, shortcut and firewall rule created, app stayed open'
 
       - name: Also archive portable ZIP
         shell: pwsh
@@ -253,7 +274,9 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.v.outputs.v }}-latest
+          tag_name: v${{ steps.v.outputs.v }}-${{ github.ref_name == 'main' && 'latest' || 'test' }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref_name != 'main' }}
           name: PharmaPOS Native v${{ steps.v.outputs.v }} (Signed APK Ready + Full Web Receiving, Inventory & AI)
           body: |
             In-app update check and QR pairing for the phone scanner.

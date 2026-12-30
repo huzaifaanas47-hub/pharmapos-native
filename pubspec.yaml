@@ -1,7 +1,7 @@
 name: pharmapos_native
 description: Native offline-first PharmaPOS app for Android & Windows PC with automatic SQLite sync.
 publish_to: "none"
-version: 3.12.0+18
+version: 3.13.0+19
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -33,3 +33,14 @@ flutter:
   uses-material-design: true
   assets:
     - assets/logo.png
+    - assets/cacert.pem
+  fonts:
+    - family: Plex
+      fonts:
+        - asset: assets/fonts/plex-400.ttf
+        - asset: assets/fonts/plex-500.ttf
+          weight: 500
+        - asset: assets/fonts/plex-600.ttf
+          weight: 600
+        - asset: assets/fonts/plex-700.ttf
+          weight: 700

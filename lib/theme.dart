@@ -18,6 +18,49 @@ class AppColors {
   static final ValueNotifier<ThemeMode> themeMode = ValueNotifier(ThemeMode.dark);
 }
 
+/// One theme for dark and light. Phones get large touch targets; mouse-driven PCs a slightly tighter layout.
+ThemeData appTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final scheme = ColorScheme.fromSeed(seedColor: AppColors.teal, brightness: brightness).copyWith(
+    primary: dark ? AppColors.accent : AppColors.teal,
+    onPrimary: dark ? const Color(0xFF04211A) : Colors.white,
+    secondary: AppColors.indigo,
+    surface: dark ? AppColors.surface : Colors.white,
+    error: dark ? AppColors.bad : const Color(0xFFDC2626),
+  );
+  final border = dark ? AppColors.border : const Color(0xFFD5E0DD);
+  final radius = BorderRadius.circular(12);
+  final shape = RoundedRectangleBorder(borderRadius: radius);
+  OutlineInputBorder input(Color c, [double w = 1]) => OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: c, width: w));
+  const size = Size(64, 48);
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    fontFamily: 'Plex',
+    scaffoldBackgroundColor: dark ? AppColors.bg : const Color(0xFFF4F7F6),
+    visualDensity: VisualDensity.adaptivePlatformDensity,
+    appBarTheme: AppBarTheme(backgroundColor: dark ? AppColors.surface : Colors.white, surfaceTintColor: Colors.transparent, scrolledUnderElevation: 1),
+    filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: size, shape: shape, textStyle: const TextStyle(fontFamily: 'Plex', fontWeight: FontWeight.w600))),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: size, shape: shape, side: BorderSide(color: border))),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(minimumSize: size, shape: shape)),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: dark ? AppColors.field : Colors.white,
+      border: input(border),
+      enabledBorder: input(border),
+      focusedBorder: input(scheme.primary, 2),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    ),
+    cardTheme: CardThemeData(color: dark ? AppColors.card : Colors.white, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border))),
+    dialogTheme: DialogThemeData(backgroundColor: dark ? AppColors.surface : Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: border))),
+    listTileTheme: ListTileThemeData(shape: shape),
+    chipTheme: ChipThemeData(shape: shape, side: BorderSide(color: border)),
+    navigationBarTheme: NavigationBarThemeData(backgroundColor: dark ? AppColors.surface : Colors.white, indicatorColor: scheme.primary.withOpacity(0.2), height: 68),
+    navigationRailTheme: NavigationRailThemeData(indicatorShape: shape, indicatorColor: scheme.primary.withOpacity(0.18)),
+    tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 400)),
+  );
+}
+
 class AppLogo extends StatelessWidget {
   final double size;
   final double radius;
