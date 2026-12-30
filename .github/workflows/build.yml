@@ -229,7 +229,8 @@ jobs:
       - name: Install it and start it
         shell: pwsh
         run: |
-          $p = Start-Process .\dist\PharmaPOS-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          $p = Start-Process .\dist\PharmaPOS-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          $p.WaitForExit()
           if ($p.ExitCode -ne 0) { throw "Setup exit code $($p.ExitCode)" }
           Start-Sleep 5
           $exe = "$env:ProgramFiles\PharmaPOS\pharmapos_native.exe"
