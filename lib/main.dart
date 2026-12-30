@@ -12,6 +12,7 @@ import 'screens/inventory_screen.dart';
 import 'screens/receiving_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/scanner.dart';
+import 'update.dart';
 import 'screens/patients_screen.dart';
 import 'services/sync_service.dart';
 import 'theme.dart';
@@ -117,6 +118,7 @@ class _RootGateState extends State<_RootGate> {
   void initState() {
     super.initState();
     sync.addListener(_onSync);
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkForUpdate(context));
   }
 
   @override
@@ -1988,7 +1990,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Card(
           child: Column(
             children: [
-              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('PharmaPOS Native v3.8.0 — PC & Android Suite')),
+              ListTile(leading: const AppLogo(size: 38, radius: 10), title: Text(s.storeName, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('Version $appVersion — tap to check for updates'), onTap: () => checkForUpdate(context, manual: true)),
               if (s.planBadgeText.isNotEmpty) ListTile(leading: const Icon(Icons.verified_outlined, color: AppColors.ok), title: const Text('Subscription Plan'), subtitle: Text(s.planBadgeText)),
               if (s.referralCode.isNotEmpty)
                 ListTile(

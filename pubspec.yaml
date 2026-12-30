@@ -1,7 +1,7 @@
 name: pharmapos_native
 description: Native offline-first PharmaPOS app for Android & Windows PC with automatic SQLite sync.
 publish_to: "none"
-version: 3.9.0+14
+version: 3.10.0+15
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -21,6 +21,8 @@ dependencies:
   shared_preferences: ^2.3.2
   file_selector: ^1.0.3
   image: ^4.3.0
+  qr_flutter: ^4.1.0
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

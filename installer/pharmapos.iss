@@ -2,7 +2,9 @@
 ; Bundles pharmapos_native.exe + ALL required DLLs + data\ + logo icon + Desktop shortcut.
 
 #define MyAppName "PharmaPOS"
-#define MyAppVersion "3.8.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.0.0"
+#endif
 #define MyAppPublisher "PharmaPOS"
 #define MyAppExeName "pharmapos_native.exe"
 #define BuildDir "..\build\windows\x64\runner\Release"
@@ -49,3 +51,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _port = 8765;
@@ -24,6 +25,7 @@ class ScanHost {
 
   static Future<void> show(BuildContext context) async {
     String body;
+    String? qr;
     try {
       if (_server == null) {
         _server = await HttpServer.bind(InternetAddress.anyIPv4, _port);
@@ -33,19 +35,30 @@ class ScanHost {
             _fails++;
             r.response.statusCode = 403;
           } else {
-            r.response.write(await onCode?.call(q['code'] ?? '') ?? 'Open the counter on the PC');
+            final code = q['code'] ?? '';
+            r.response.write(code.isEmpty ? 'Connected. Scan a medicine.' : await onCode?.call(code) ?? 'Open the counter on the PC');
           }
           await r.response.close();
         });
       }
       final nets = await NetworkInterface.list(type: InternetAddressType.IPv4);
       final ips = nets.expand((n) => n.addresses).map((a) => a.address).join('\n');
+      qr = 'pharmapos://link?pin=$pin&hosts=${ips.split('\n').join(',')}';
       body = 'On the old phone, open PharmaPOS and tap "Use as scanner".\n\nPC address:\n$ips\n\nCode: $pin';
     } catch (e) {
       body = 'Could not start the scanner link: $e';
     }
     if (!context.mounted) return;
-    await showDialog<void>(context: context, builder: (_) => AlertDialog(title: const Text('Connect a phone scanner'), content: SelectableText(body)));
+    await showDialog<void>(context: context, builder: (_) => AlertDialog(title: const Text('Connect a phone scanner'), content: SizedBox(
+      width: 300,
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (qr != null) SizedBox(width: 220, height: 220, child: QrImageView(data: qr, backgroundColor: Colors.white)),
+          const SizedBox(height: 12),
+          SelectableText(body),
+        ]),
+      ),
+    )));
   }
 }
 
@@ -99,7 +112,7 @@ class PhoneScannerPage extends StatefulWidget {
 class _PhoneScannerPageState extends State<PhoneScannerPage> {
   final _ip = TextEditingController();
   final _pin = TextEditingController();
-  String _status = 'Enter the PC address and code, then scan';
+  String _status = 'Scan the QR code on the PC to connect';
   String _last = '';
   DateTime _at = DateTime(0);
 
@@ -112,9 +125,35 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
     });
   }
 
+  bool _linking = false;
+
+  /// Reads the PC's QR code and picks the address that answers.
+  Future<void> _link(Uri qr) async {
+    if (_linking) return;
+    _linking = true;
+    final pin = qr.queryParameters['pin'] ?? '';
+    var msg = 'PC not reached. Use the same Wi-Fi and allow PharmaPOS in Windows Firewall.';
+    for (final host in (qr.queryParameters['hosts'] ?? '').split(',')) {
+      try {
+        final r = await http.get(Uri(scheme: 'http', host: host, port: _port, queryParameters: {'pin': pin, 'code': ''})).timeout(const Duration(seconds: 2));
+        if (r.statusCode != 200) continue;
+        _ip.text = host;
+        _pin.text = pin;
+        final p = await SharedPreferences.getInstance();
+        await p.setString('scan_host', host);
+        await p.setString('scan_pin', pin);
+        msg = r.body;
+        break;
+      } catch (_) {}
+    }
+    _linking = false;
+    if (mounted) setState(() => _status = msg);
+  }
+
   Future<void> _send(BarcodeCapture c) async {
     final code = c.barcodes.isEmpty ? null : c.barcodes.first.rawValue;
     final now = DateTime.now();
+    if (code != null && code.startsWith('pharmapos://link')) return _link(Uri.parse(code));
     if (code == null || _ip.text.isEmpty || (code == _last && now.difference(_at).inSeconds < 2)) return;
     _last = code;
     _at = now;

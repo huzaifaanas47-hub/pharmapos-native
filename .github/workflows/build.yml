@@ -158,7 +158,7 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=APP_VERSION=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk PharmaPOS-Android.apk
@@ -195,7 +195,9 @@ jobs:
         shell: pwsh
         run: |
           flutter pub get
-          flutter build windows --release
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version: ([0-9.]+)').Matches[0].Groups[1].Value
+          "APP_VERSION=$v" | Out-File $env:GITHUB_ENV -Append
+          flutter build windows --release --dart-define=APP_VERSION=$v
 
       - name: Ensure Inno Setup is installed
         shell: pwsh
@@ -211,7 +213,7 @@ jobs:
       - name: Compile single-file PharmaPOS-Setup.exe installer
         shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "installer\pharmapos.iss"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:APP_VERSION" "installer\pharmapos.iss"
           if (-not (Test-Path "dist\PharmaPOS-Setup.exe")) {
             throw "PharmaPOS-Setup.exe was not generated."
           }
@@ -236,6 +238,10 @@ jobs:
     needs: [android, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "v=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -243,10 +249,10 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.9.0-latest
-          name: PharmaPOS Native v3.9.0 (Signed APK Ready + Full Web Receiving, Inventory & AI)
+          tag_name: v${{ steps.v.outputs.v }}-latest
+          name: PharmaPOS Native v${{ steps.v.outputs.v }} (Signed APK Ready + Full Web Receiving, Inventory & AI)
           body: |
-            Camera scan at the Android counter, phone-to-web scanner relay (see web/), new green theme.
+            In-app update check and QR pairing for the phone scanner.
           files: |
             dist/PharmaPOS-Windows-Setup/PharmaPOS-Setup.exe
             dist/PharmaPOS-Android-APK/PharmaPOS-Android.apk
