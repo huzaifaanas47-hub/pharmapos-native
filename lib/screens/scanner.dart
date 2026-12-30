@@ -186,6 +186,38 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
   bool _linking = false;
 
   /// Reads the PC's QR code and picks the address that answers.
+  /// The web app's own scanner: phone.php#token, JSON POST.
+  static bool _isWeb(String host) => host.startsWith('https://') && Uri.parse(host).path.endsWith('/phone.php');
+
+  Future<String> _postWeb(String host, String token, String code) async {
+    final r = await http
+        .post(Uri.parse(host), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'token': token, 'code': code}))
+        .timeout(const Duration(seconds: 10));
+    final data = jsonDecode(r.body) as Map<String, dynamic>;
+    if (data['ok'] != true) return '${data['error']}';
+    final p = await SharedPreferences.getInstance();
+    await p.setString('scan_host', host);
+    await p.setString('scan_pin', token);
+    return code.isEmpty ? 'Connected to website. Scan a medicine.' : 'Sent: $code';
+  }
+
+  Future<void> _linkWeb(Uri qr) async {
+    if (_linking) return;
+    _linking = true;
+    String msg;
+    try {
+      if (qr.scheme != 'https') throw 'The website must use https';
+      final host = qr.removeFragment().toString();
+      _ip.text = host;
+      _pin.text = qr.fragment;
+      msg = await _postWeb(host, qr.fragment, '');
+    } catch (e) {
+      msg = 'Website not reached: $e';
+    }
+    _linking = false;
+    if (mounted) setState(() => _status = msg);
+  }
+
   Future<void> _link(Uri qr) async {
     if (_linking) return;
     _linking = true;
@@ -217,12 +249,20 @@ class _PhoneScannerPageState extends State<PhoneScannerPage> {
     final code = c.barcodes.isEmpty ? null : c.barcodes.first.rawValue;
     final now = DateTime.now();
     if (code != null && code.startsWith('pharmapos://link')) return _link(Uri.parse(code));
+    final web = code == null ? null : Uri.tryParse(code);
+    if (web != null && web.path.endsWith('/phone.php') && web.fragment.isNotEmpty) return _linkWeb(web);
     if (code == null || _ip.text.isEmpty || (code == _last && now.difference(_at).inSeconds < 2)) return;
     _last = code;
     _at = now;
     String msg;
     try {
       final host = _ip.text.trim();
+      if (_isWeb(host)) {
+        msg = await _postWeb(host, _pin.text.trim(), code);
+        HapticFeedback.mediumImpact();
+        if (mounted) setState(() => _status = msg);
+        return;
+      }
       final query = {'pin': _pin.text.trim(), 'code': code};
       final uri = host.startsWith('https://') ? Uri.parse(host).replace(queryParameters: query) : Uri(scheme: 'http', host: host, port: _port, queryParameters: query);
       final r = await http.get(uri).timeout(const Duration(seconds: 4));
