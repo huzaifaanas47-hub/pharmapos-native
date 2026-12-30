@@ -158,7 +158,8 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
-        run: flutter build apk --release --dart-define=APP_VERSION=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)
+        run: |
+          flutter build apk --release --dart-define=APP_VERSION=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk PharmaPOS-Android.apk
@@ -240,7 +241,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
-        run: echo "v=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "v=$(grep -oP '^version: \K[0-9.]+' pubspec.yaml)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
